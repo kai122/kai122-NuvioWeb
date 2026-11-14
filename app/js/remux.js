@@ -58,6 +58,100 @@ const label = (codec) => CODEC_LABEL[codec] || String(codec || "an unknown forma
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// MKV files label languages many ways ("ja", "ja-JP", "jpn", "Japanese");
+// the MP4 writer only takes the three-letter ISO 639-2/T code. Anything
+// that can't be mapped is simply left out (the track still plays).
+const TWO_TO_THREE = {
+  en: "eng",
+  ja: "jpn",
+  es: "spa",
+  fr: "fra",
+  de: "deu",
+  it: "ita",
+  pt: "por",
+  ru: "rus",
+  zh: "zho",
+  ko: "kor",
+  ar: "ara",
+  hi: "hin",
+  nl: "nld",
+  sv: "swe",
+  no: "nor",
+  nb: "nob",
+  da: "dan",
+  fi: "fin",
+  pl: "pol",
+  tr: "tur",
+  cs: "ces",
+  el: "ell",
+  he: "heb",
+  hu: "hun",
+  id: "ind",
+  ms: "msa",
+  th: "tha",
+  vi: "vie",
+  uk: "ukr",
+  ro: "ron",
+  bg: "bul",
+  hr: "hrv",
+  sr: "srp",
+  sk: "slk",
+  sl: "slv",
+  lt: "lit",
+  lv: "lav",
+  et: "est",
+  fa: "fas",
+  ta: "tam",
+  te: "tel",
+  bn: "ben",
+  ur: "urd",
+  tl: "tgl",
+  fil: "fil",
+  ca: "cat",
+  eu: "eus",
+  gl: "glg",
+  af: "afr",
+  zu: "zul",
+  is: "isl",
+  ga: "gle",
+  cy: "cym",
+  ml: "mal",
+  kn: "kan",
+  mr: "mar"
+};
+// ISO 639-2/B codes that differ from the /T form.
+const B_TO_T = {
+  fre: "fra",
+  ger: "deu",
+  chi: "zho",
+  dut: "nld",
+  cze: "ces",
+  gre: "ell",
+  per: "fas",
+  rum: "ron",
+  slo: "slk",
+  ice: "isl",
+  may: "msa",
+  arm: "hye",
+  baq: "eus",
+  bur: "mya",
+  geo: "kat",
+  mac: "mkd",
+  mao: "mri",
+  tib: "bod",
+  wel: "cym",
+  alb: "sqi"
+};
+export function iso6392(language) {
+  const code = String(language || "")
+    .trim()
+    .toLowerCase()
+    .split(/[-_]/)[0];
+  if (/^[a-z]{3}$/.test(code)) return B_TO_T[code] || code;
+  if (/^[a-z]{2}$/.test(code)) return TWO_TO_THREE[code];
+  return undefined;
+}
+
 function mimeFor(videoCodec, audioCodec) {
   return `video/mp4; codecs="${[videoCodec, audioCodec].filter(Boolean).join(",")}"`;
 }
@@ -233,7 +327,7 @@ export function play(handle, videoEl, { startAt = 0, audioId = null, onError } =
     let audioIter = null;
     if (audio) {
       audioOut = new mb.EncodedAudioPacketSource(audio.codec);
-      output.addAudioTrack(audioOut, { languageCode: audio.language || undefined });
+      output.addAudioTrack(audioOut, { languageCode: iso6392(audio.language) });
       const audioSink = new mb.EncodedPacketSink(audio.track);
       const first = (await audioSink.getPacket(base)) || (await audioSink.getFirstPacket());
       audioIter = first ? audioSink.packets(first) : null;
