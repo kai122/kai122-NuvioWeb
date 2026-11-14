@@ -1598,7 +1598,7 @@ export function renderPlayer() {
     clearTimeout(stallTimer);
   }
 
-  function watchStart() {
+  function watchStart({ deadline = GIVE_UP_AFTER_MS, reason } = {}) {
     clearWatch();
     hideStuck();
     failing = false;
@@ -1610,8 +1610,11 @@ export function renderPlayer() {
     }, HINT_AFTER_MS);
     giveUpTimer = setTimeout(() => {
       if (closed || started() || url !== playback.url) return;
-      cantPlay("It didn't start after 25 seconds. Safari can't play some MKV files or codecs.");
-    }, GIVE_UP_AFTER_MS);
+      cantPlay(
+        reason ||
+          `It didn't start after ${Math.round(deadline / 1000)} seconds. Safari can't play some MKV files or codecs.`
+      );
+    }, deadline);
   }
 
   // --- MKV repackager (see remux.js) -------------------------------------------------
@@ -1695,6 +1698,11 @@ export function renderPlayer() {
     watchStart();
     if ((forceRemux || looksMkv(url)) && pref("pb.remux", true) && remuxAvailable()) {
       remuxTriedFor = url;
+      // Preparing the MKV keeps its own time limit (openMkv), so the
+      // watchdog must not declare failure mid-preparation; the 9 s
+      // "ways out" hint stays on, since waiting feels the same either way.
+      clearTimeout(giveUpTimer);
+      clearTimeout(stallTimer);
       setLoading(forceRemux ? "Trying it as an MKV…" : "Preparing MKV…");
       try {
         let handle;
@@ -1737,6 +1745,12 @@ export function renderPlayer() {
           }
         });
         video.play().catch(() => {});
+        // The repackager is reading a big file: give the first picture more
+        // time than a direct stream before giving up, and say what's slow.
+        watchStart({
+          deadline: 45000,
+          reason: "Loading this stream is very slow. The source's connection may be the problem."
+        });
         renderToolbar();
         return;
       } catch (error) {
@@ -1746,8 +1760,9 @@ export function renderPlayer() {
           note: remuxNote || errorText(error),
           forced: forceRemux
         });
-        // A file with formats Safari can't play: no point handing it over.
-        if (error?.kind === "unsupported") {
+        // A file with formats Safari can't play, or a host that never
+        // answered: handing the same link to Safari won't go better.
+        if (error?.kind === "unsupported" || error?.kind === "timeout") {
           cantPlay(error.message);
           return;
         }
@@ -1758,6 +1773,7 @@ export function renderPlayer() {
         }
         // The host doesn't allow it (CORS): let Safari try the link itself.
       }
+      watchStart(); // the direct attempt below gets the normal watchdog
     }
     video.src = url;
     preflight(url);
@@ -1785,12 +1801,10 @@ export function renderPlayer() {
 
   async function cantPlay(reason) {
     if (failing || closed) return;
-    tried.push(
-      `${playback.addonName || "Source"}: ${reason}${remuxNote ? ` (${remuxNote})` : ""}`.slice(
-        0,
-        220
-      )
-    );
+    const entry = `${playback.addonName || "Source"}: ${reason}${
+      remuxNote ? ` (${remuxNote})` : ""
+    }`.slice(0, 220);
+    if (tried[tried.length - 1] !== entry) tried.push(entry);
     report("cant-play", {
       reason,
       note: remuxNote,

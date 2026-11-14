@@ -21,7 +21,8 @@ export class RemuxError extends Error {
   constructor(kind, message) {
     super(message);
     // "blocked" (host refuses), "unsupported" (formats this device can't
-    // play: stop here), "failed" (couldn't read it: try the normal way)
+    // play: stop here), "timeout" (host didn't answer: stop here),
+    // "failed" (couldn't read it: try the normal way)
     this.kind = kind;
   }
 }
@@ -157,7 +158,7 @@ function mimeFor(videoCodec, audioCodec) {
 }
 
 // Opens the file and checks what's inside. Resolves to a handle for play().
-export async function openMkv(url) {
+export async function openMkv(url, { timeoutMs = 20000 } = {}) {
   if (!remuxAvailable()) throw new RemuxError("unsupported", "This browser can't repackage MKVs.");
   const mb = await loadLib();
   const input = new mb.Input({
@@ -172,11 +173,29 @@ export async function openMkv(url) {
   let video;
   let audioTracks;
   let duration;
-  try {
+  // A host that answers very slowly (or never) must not hold the player up
+  // forever: give reading the file's headers a time limit.
+  let timer = null;
+  const tooSlow = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new RemuxError("timeout", "The source didn't answer in time.")),
+      timeoutMs
+    );
+  });
+  const read = (async () => {
     video = await input.getPrimaryVideoTrack();
     audioTracks = await input.getAudioTracks();
     duration = await input.computeDuration();
+  })();
+  read.catch(() => {}); // after a timeout, its late failure is already handled
+  try {
+    await Promise.race([read, tooSlow]);
   } catch (error) {
+    if (error instanceof RemuxError) {
+      input.dispose?.();
+      clearTimeout(timer);
+      throw error;
+    }
     input.dispose?.();
     const text = String(error?.message || error);
     // Not readable as MKV here: let Safari try the link the normal way.
@@ -188,6 +207,8 @@ export async function openMkv(url) {
     throw Object.assign(new RemuxError("blocked", "This host doesn't let the app read the file."), {
       detail: text
     });
+  } finally {
+    clearTimeout(timer);
   }
   if (!video) {
     input.dispose?.();
