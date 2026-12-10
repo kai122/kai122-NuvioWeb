@@ -813,7 +813,7 @@ export const PAGES = {
         pref: "pb.reports",
         title: "Send playback problem reports to the relay",
         sub: "When a stream won't play, a short note (add-on, server name, file title, error) is kept for 7 days on the stream relay's Cloudflare account (this site's owner, unless you entered your own relay), so it can be fixed. Links are cut down to the server name, so your keys aren't sent.",
-        def: true
+        def: false
       },
       {
         t: "text",

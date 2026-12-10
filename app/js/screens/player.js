@@ -1656,7 +1656,8 @@ export function renderPlayer() {
   // the add-on, server name, file title and error go: never the link
   // itself, which can hold a debrid key.
   function report(stage, extra = {}) {
-    if (!pref("pb.streamRelay", true) || !pref("pb.reports", true)) return;
+    // Off unless turned on in Settings: reports go to the relay's owner.
+    if (!pref("pb.streamRelay", true) || !pref("pb.reports", false)) return;
     const base = String(pref("pb.streamRelayUrl", "") || DEFAULT_STREAM_RELAY).replace(/\/+$/, "");
     if (!/^https:\/\/[^\s/?#]+$/.test(base)) return;
     let host = "";
