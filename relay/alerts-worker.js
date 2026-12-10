@@ -17,6 +17,12 @@
 // app's service worker asks this worker what's new when it wakes.
 
 const MAX_SHOWS = 60;
+// Cloudflare's free plan allows about 50 outside requests (fetches) per run.
+// Episode lookups get most of them and pushes a few; shows not reached in one
+// run are checked first in the next (each device keeps its place in its
+// list), and a device whose push didn't fit is woken on the next run.
+const LOOKUP_BUDGET = 40;
+const PUSH_BUDGET = 5;
 const PUSH_HOSTS = [
   /^web\.push\.apple\.com$/,
   /^fcm\.googleapis\.com$/,
@@ -147,8 +153,10 @@ async function sendPush(endpoint, env) {
 }
 
 // ---- episodes (Cinemeta, no key needed) --------------------------------------
-async function latestEpisode(id, cache) {
+async function latestEpisode(id, cache, budget) {
   if (cache.has(id)) return cache.get(id);
+  if (budget.left <= 0) return undefined; // out of requests: next run
+  budget.left -= 1;
   let best = null;
   try {
     const response = await fetch(`https://v3-cinemeta.strem.io/meta/series/${id}.json`, {
@@ -161,7 +169,12 @@ async function latestEpisode(id, cache) {
       const season = Number(v.season);
       const episode = Number(v.episode ?? v.number);
       if (!Number.isFinite(t) || t > now || !(season > 0)) continue;
-      if (!best || t > best.t || (t === best.t && (season > best.season || episode > best.episode)))
+      if (
+        !best ||
+        t > best.t ||
+        (t === best.t &&
+          (season > best.season || (season === best.season && episode > best.episode)))
+      )
         best = { t, season, episode, title: String(v.name || v.title || "").slice(0, 120) };
     }
   } catch (_) {
@@ -173,6 +186,8 @@ async function latestEpisode(id, cache) {
 
 export async function checkAll(env) {
   const cache = new Map();
+  const budget = { left: LOOKUP_BUDGET };
+  const pushes = { left: PUSH_BUDGET };
   let cursor;
   let sent = 0;
   do {
@@ -182,14 +197,26 @@ export async function checkAll(env) {
       const record = await env.SUBS.get(name, "json");
       if (!record?.endpoint) continue;
       record.seen ||= {};
+      record.seenAt ||= {};
       record.pending ||= [];
       const firstRun = !record.checkedAt;
-      for (const show of record.shows || []) {
-        const latest = await latestEpisode(show.id, cache);
+      const shows = record.shows || [];
+      // Start where the last run ran out of requests, so every show gets checked.
+      const start = shows.length ? (Number(record.nextShow) || 0) % shows.length : 0;
+      let reached = shows.length;
+      for (let n = 0; n < shows.length; n += 1) {
+        const show = shows[(start + n) % shows.length];
+        if (!cache.has(show.id) && budget.left <= 0) {
+          reached = n;
+          break;
+        }
+        const latest = await latestEpisode(show.id, cache, budget);
         if (!latest) continue;
         const tag = `${latest.season}x${latest.episode}`;
         const before = record.seen[show.id];
-        if (before && before !== tag && !firstRun)
+        // Only a newer release counts, not just different data for an old one.
+        const newer = !record.seenAt[show.id] || latest.t > record.seenAt[show.id];
+        if (before && before !== tag && newer && !firstRun)
           record.pending.push({
             id: show.id,
             name: show.name,
@@ -198,14 +225,18 @@ export async function checkAll(env) {
             title: latest.title
           });
         record.seen[show.id] = tag;
+        record.seenAt[show.id] = latest.t;
       }
+      record.nextShow = shows.length ? (start + reached) % shows.length : 0;
       record.pending = record.pending.slice(-20);
       record.checkedAt = Date.now();
       // Wake the device once; again after a day if it never came to collect.
       if (
         record.pending.length &&
+        pushes.left > 0 &&
         (!record.notifiedAt || Date.now() - record.notifiedAt > 86400000)
       ) {
+        pushes.left -= 1;
         const status = await sendPush(record.endpoint, env).catch(() => 0);
         if (status === 404 || status === 410) {
           await env.SUBS.delete(name); // the device unsubscribed or was reset

@@ -74,6 +74,13 @@ function keyBytes(base64url) {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
+function sameKey(current, wanted) {
+  // Without the old key to compare, keep the subscription as before.
+  if (!current) return true;
+  const a = new Uint8Array(current);
+  return a.length === wanted.length && a.every((byte, i) => byte === wanted[i]);
+}
+
 // The service worker reads the address from here when a push arrives.
 async function saveRelayForWorker() {
   const cache = await caches.open(CONFIG_CACHE);
@@ -94,6 +101,12 @@ export async function enablePush() {
   if (!response.ok || !key) throw new Error("The alerts service isn't set up yet.");
   const reg = await registration();
   let sub = await reg.pushManager.getSubscription();
+  // A subscription made for another alerts service (a different key) would
+  // have this service's pushes rejected: replace it.
+  if (sub && !sameKey(sub.options?.applicationServerKey, keyBytes(key))) {
+    await sub.unsubscribe().catch(() => {});
+    sub = null;
+  }
   if (!sub)
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,

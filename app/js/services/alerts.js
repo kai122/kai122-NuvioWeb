@@ -48,15 +48,21 @@ export async function checkReleaseAlerts() {
       ? `New episode: ${fresh[0].name} S${fresh[0].season} E${fresh[0].episode}`
       : `New episodes for ${fresh.length} of your shows`;
   toast(text);
+  // With push notifications on, the alerts service announces these already.
+  if (pref("notif.push", false)) return;
   try {
     if ("Notification" in window && Notification.permission === "granted") {
+      // Home Screen apps on iPhone and iPad can only show notifications
+      // through the service worker; `new Notification()` throws there.
+      const reg =
+        "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null;
       for (const item of fresh.slice(0, 3)) {
-        new Notification("New episode", {
-          body: `${item.name} · S${item.season} E${item.episode}`
-        });
+        const body = `${item.name} · S${item.season} E${item.episode}`;
+        if (reg?.showNotification) await reg.showNotification("New episode", { body });
+        else new Notification("New episode", { body });
       }
     }
   } catch (_) {
-    /* iPadOS only allows notifications for Home Screen apps */
+    /* notifications not allowed here */
   }
 }
