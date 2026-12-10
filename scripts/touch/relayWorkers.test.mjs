@@ -161,3 +161,51 @@ test("IntroDB relay answers with CORS when IntroDB is down", async () => {
   assert.equal(response.status, 502);
   assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
 });
+
+test("alerts worker doesn't bring back a list the device collected mid-run", async () => {
+  const { checkAll } = await import("../../relay/alerts-worker.js");
+  const SUBS = kv();
+  const old = { id: "tt9", name: "Old", season: 1, episode: 1 };
+  SUBS.data.set(
+    "sub:c",
+    JSON.stringify({
+      endpoint: "https://web.push.apple.com/z",
+      shows: [{ id: "tt9", name: "Old" }],
+      seen: { tt9: "1x1" },
+      seenAt: { tt9: Date.now() - 9 * day },
+      pending: [old],
+      checkedAt: 1,
+      notifiedAt: Date.now()
+    })
+  );
+  globalThis.fetch = async (url, init) => {
+    // The device collects its list while the lookup is running.
+    const record = JSON.parse(SUBS.data.get("sub:c"));
+    record.pending = [];
+    record.notifiedAt = 0;
+    SUBS.data.set("sub:c", JSON.stringify(record));
+    return cinemeta(() => [
+      { season: 1, episode: 1, released: new Date(Date.now() - 9 * day).toISOString() }
+    ])(url, init);
+  };
+  await checkAll({ SUBS });
+  assert.deepEqual((await SUBS.get("sub:c")).pending, []);
+});
+
+test("stream relay only relays listed hosts when ALLOWED_HOSTS is set", async () => {
+  const worker = (await import("../../relay/stream-worker.js")).default;
+  globalThis.fetch = async () =>
+    new Response("x", { status: 200, headers: { "content-type": "video/x-matroska" } });
+  const ask = (u, env) =>
+    worker.fetch(
+      new Request(`https://relay.example/?u=${encodeURIComponent(u)}`, {
+        headers: { Origin: "https://kai122.github.io" }
+      }),
+      env
+    );
+  const env = { ALLOWED_HOSTS: "torrentio.strem.fun, torbox.app" };
+  assert.equal((await ask("https://torrentio.strem.fun/a/b.mkv", env)).status, 200);
+  assert.equal((await ask("https://cdn.torbox.app/b.mkv", env)).status, 200);
+  assert.equal((await ask("https://evil.example/b.mkv", env)).status, 403);
+  assert.equal((await ask("https://evil.example/b.mkv", {})).status, 200);
+});

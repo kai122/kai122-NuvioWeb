@@ -52,6 +52,26 @@ npm run package:webos
 
 `package:tizen` creates the unsigned WGT used by development and the Nuvio TV Installer. The installer signs it locally for the target TV before installation. `package:tizen:store` is a separate Seller Office build: it requires Tizen Studio/Web CLI and a configured security profile, and creates the signed Store package with the local EngineFS service included so Tizen 5+ retains torrent/P2P playback. Tizen 4 still reports P2P as unsupported at runtime. Nuvio TV is built with JavaScript, HTML, CSS, and platform TV APIs. Building requires Node.js and npm; package installation additionally requires the relevant Tizen or webOS tools.
 
+## Nuvio Touch (this fork)
+
+This fork also has **Nuvio Touch**, a touch-first web app for iPad and iPhone
+in [`app/`](app/). GitHub Pages serves it at `/app/` (see
+`.github/workflows/deploy-pages.yml`); add it to the Home Screen from Safari
+to use it like an app. It needs no build step.
+
+Optional Cloudflare workers in [`relay/`](relay/README.md) let it play more
+MKV files (stream relay), show Skip Intro for TV shows and movies (IntroDB
+relay) and send new-episode notifications while it's closed (alerts
+service). Changes to those files take effect only once they're pasted into
+Cloudflare and deployed.
+
+Checks for the touch app and the workers:
+
+```bash
+npm run lint:touch
+npm run test:touch
+```
+
 ## License
 
 [GNU General Public License v3.0](./LICENSE)
