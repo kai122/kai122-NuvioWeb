@@ -44,5 +44,27 @@ export default [
       ]
     }
   },
+  {
+    // The touch app (served at /app/) and its Cloudflare workers.
+    files: ["app/**/*.{js,mjs}", "relay/**/*.js", "scripts/touch/**/*.mjs"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: { ...globals.browser, ...globals.serviceworker, ...globals.node }
+    },
+    rules: {
+      ...js.configs.recommended.rules,
+      "no-empty": ["error", { allowEmptyCatch: true }],
+      "no-unused-vars": [
+        "error",
+        {
+          argsIgnorePattern: "^_",
+          caughtErrorsIgnorePattern: "^_",
+          ignoreRestSiblings: true,
+          varsIgnorePattern: "^_"
+        }
+      ]
+    }
+  },
   eslintConfigPrettier
 ];
