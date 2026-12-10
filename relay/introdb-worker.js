@@ -29,9 +29,19 @@ export default {
     const cacheKey = new Request(`${UPSTREAM}?${params}`);
     let response = await cache.match(cacheKey);
     if (!response) {
-      const upstream = await fetch(`${UPSTREAM}?${params}`, {
-        headers: { Accept: "application/json" }
-      });
+      let upstream;
+      try {
+        upstream = await fetch(`${UPSTREAM}?${params}`, {
+          headers: { Accept: "application/json" }
+        });
+      } catch (_) {
+        // Still send the CORS header, so the app sees "no skip times"
+        // instead of an unreadable network error.
+        return new Response('{"error":"IntroDB did not answer"}', {
+          status: 502,
+          headers: { ...cors, "Content-Type": "application/json" }
+        });
+      }
       response = new Response(upstream.body, {
         status: upstream.status,
         headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=86400" }
