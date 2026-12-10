@@ -96,7 +96,7 @@ export function parseSubtitles(source) {
   const cues = [];
   const blocks = String(source || "")
     .replace(/\r/g, "")
-    .replace(/^﻿/, "")
+    .replace(/^\uFEFF/, "")
     .split(/\n{2,}/);
   for (const block of blocks) {
     const lines = block.split("\n");
@@ -201,7 +201,7 @@ function parseAss(source) {
 export function parseAnySubtitles(source) {
   const text = String(source || "")
     .replace(/\r/g, "")
-    .replace(/^﻿/, "");
+    .replace(/^\uFEFF/, "");
   if (/^\s*\[Script Info\]/i.test(text) || /^Dialogue:/im.test(text)) return parseAss(text);
   return parseSubtitles(text);
 }

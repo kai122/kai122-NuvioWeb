@@ -14,6 +14,8 @@ const ANISKIP = "https://api.aniskip.com/v2";
 const THEINTRODB = "https://api.theintrodb.org/v2/media";
 const cache = new Map();
 
+// A "nothing here" answer is remembered; a failed or timed-out request is
+// not, so the next episode (or a retry) asks again.
 async function getJSON(url) {
   if (cache.has(url)) return cache.get(url);
   const request = (async () => {
@@ -21,9 +23,13 @@ async function getJSON(url) {
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) return null;
+      if (!response.ok) {
+        if (response.status >= 500 || response.status === 429) cache.delete(url);
+        return null;
+      }
       return await response.json();
     } catch (_) {
+      cache.delete(url);
       return null;
     } finally {
       clearTimeout(timer);
