@@ -214,7 +214,9 @@ export function renderPlayer() {
   const timePill = h("div.player-time-pill");
   let expanded = false;
   const toolbar = h("div.player-toolbar");
-  const subtitleLabel = playback.season
+  // Season 0 (Specials) is still an episode: test for a season, not a truthy one.
+  const isEpisode = playback.season != null && playback.season !== "";
+  const subtitleLabel = isEpisode
     ? `S${playback.season} E${playback.episode}${playback.episodeTitle ? ` · ${playback.episodeTitle}` : ""}`
     : playback.year || "";
   const bottom = h(
@@ -517,6 +519,16 @@ export function renderPlayer() {
     video.duration <= STATUS_CLIP_MAX_S &&
     expectedSeconds() >= Math.max(600, video.duration * 4);
 
+  // Lets the account sync upload Continue Watching now (it otherwise waits
+  // up to a minute while something is playing).
+  const settleProgress = () => {
+    try {
+      window.dispatchEvent(new CustomEvent("nuvio:progress-settled"));
+    } catch (_) {
+      /* ignore */
+    }
+  };
+
   function save(force = false) {
     if (!video.duration || !Number.isFinite(video.duration)) return;
     if (isStatusClip()) return;
@@ -535,7 +547,7 @@ export function renderPlayer() {
         episode: episodic ? Number(playback.episode) : null,
         title: playback.name || ""
       });
-      if (!playback.season)
+      if (!isEpisode)
         store.setWatched(playback.metaId, true, {
           contentId: playback.metaId,
           type: playback.type || "movie",
@@ -1239,7 +1251,7 @@ export function renderPlayer() {
       loadSkipSegments();
       return;
     }
-    if (!playback.description && meta.description && !playback.season)
+    if (!playback.description && meta.description && !isEpisode)
       playback.description = meta.description;
     if (playback.type === "series") {
       const episodes = seriesEpisodes(meta).filter((v) => v.season > 0);
@@ -1436,7 +1448,7 @@ export function renderPlayer() {
         h("div.player-pause-kicker", {}, "You're watching"),
         logo || h("div.player-pause-title", {}, playback.name),
         subtitleLabel ? h("div.player-pause-sub", {}, subtitleLabel) : null,
-        playback.description && !playback.season
+        playback.description && !isEpisode
           ? h("p.player-pause-text", {}, playback.description)
           : null
       );
@@ -1491,6 +1503,7 @@ export function renderPlayer() {
   video.addEventListener("pause", () => {
     syncPlayState();
     save(true);
+    settleProgress();
     schedulePauseOverlay();
     wake();
   });
@@ -1625,12 +1638,23 @@ export function renderPlayer() {
   let viaRelayUsed = false;
   let remuxTriedFor = "";
   let remuxNote = ""; // why the repackager couldn't be used, for Playback Info
+  let loadSeq = 0; // bumps on every loadSource; an older load stops at its next check
   const tried = []; // sources that didn't play this time, and why
 
-  // Sends a short playback-problem report to your stream relay (kept 7
-  // days on your Cloudflare account) so failures can be looked into. Only
+  // Error messages from the video library and Safari can quote the whole
+  // link (e.g. "Error fetching https://host/<debrid key>/file.mkv"). Reports
+  // keep only the server name of any link they mention.
+  const LINK_RE = /\b[a-z][a-z0-9+.-]*:\/\/([^\s/?#"'<>]+)[^\s"'<>]*/gi;
+  const scrubLinks = (value) => {
+    if (typeof value === "string") return value.replace(LINK_RE, (_, host) => `<${host}>`);
+    if (Array.isArray(value)) return value.map(scrubLinks);
+    return value;
+  };
+
+  // Sends a short playback-problem report to the stream relay (kept 7 days
+  // on that relay's Cloudflare account) so failures can be looked into. Only
   // the add-on, server name, file title and error go: never the link
-  // itself, which can hold your debrid key.
+  // itself, which can hold a debrid key.
   function report(stage, extra = {}) {
     if (!pref("pb.streamRelay", true) || !pref("pb.reports", true)) return;
     const base = String(pref("pb.streamRelayUrl", "") || DEFAULT_STREAM_RELAY).replace(/\/+$/, "");
@@ -1644,14 +1668,14 @@ export function renderPlayer() {
     const body = JSON.stringify({
       stage,
       addon: playback.addonName || "",
-      title: String(playback.streamTitle || "").slice(0, 140),
+      title: scrubLinks(String(playback.streamTitle || "")).slice(0, 140),
       host,
       ua: navigator.userAgent.slice(0, 200),
       mms: !!window.ManagedMediaSource,
       mse: !!window.MediaSource,
       standalone: window.navigator.standalone === true,
       t: Math.round(video.currentTime || 0),
-      ...extra
+      ...Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, scrubLinks(v)]))
     });
     fetch(`${base}/log`, {
       method: "POST",
@@ -1692,6 +1716,10 @@ export function renderPlayer() {
     return null;
   }
   async function loadSource(url, startAt = 0, { forceRemux = false } = {}) {
+    // "Try again" or the repackager retry can start a load while another is
+    // still opening the same link: only the newest one may go on.
+    const seq = ++loadSeq;
+    const stale = () => closed || seq !== loadSeq || url !== playback.url;
     stopRemux();
     viaRelayUsed = false;
     remuxNote = "";
@@ -1715,7 +1743,7 @@ export function renderPlayer() {
             error?.kind === "blocked" && pref("pb.streamRelay", true)
               ? relayed(url, pref("pb.streamRelayUrl", "") || DEFAULT_STREAM_RELAY)
               : "";
-          if (!viaRelay || closed || url !== playback.url) throw error;
+          if (!viaRelay || stale()) throw error;
           try {
             handle = await openMkv(viaRelay);
           } catch (relayError) {
@@ -1725,7 +1753,7 @@ export function renderPlayer() {
           viaRelayUsed = true;
         }
         remuxNote = "";
-        if (closed || url !== playback.url) {
+        if (stale()) {
           handle.input.dispose?.();
           return;
         }
@@ -1735,13 +1763,15 @@ export function renderPlayer() {
           audio: handle.audio.map((a) => `${a.codecString || a.codec}${a.playable ? "" : " (no)"}`),
           duration: Math.round(handle.duration)
         });
+        stopRemux();
         remux = playMkv(handle, video, {
           startAt,
           audioId: preferredRemuxAudio(handle),
           onError: (error) => {
             remuxNote = `Stopped: ${errorText(error)}`;
             report("repackager-stopped", { note: remuxNote });
-            if (url === playback.url) cantPlay("Repackaging this MKV stopped working.");
+            if (seq === loadSeq && url === playback.url)
+              cantPlay("Repackaging this MKV stopped working.");
           }
         });
         video.play().catch(() => {});
@@ -1754,7 +1784,7 @@ export function renderPlayer() {
         renderToolbar();
         return;
       } catch (error) {
-        if (closed || url !== playback.url) return;
+        if (stale()) return;
         report("repackager-failed", {
           kind: error?.kind || "",
           note: remuxNote || errorText(error),
@@ -1973,10 +2003,10 @@ export function renderPlayer() {
       art.push({ src: playback.poster, sizes: "300x450", type: "image/jpeg" });
     try {
       session.metadata = ourMetadata = new MediaMetadata({
-        title: playback.season
+        title: isEpisode
           ? playback.episodeTitle || `Episode ${playback.episode}`
           : playback.name || "",
-        artist: playback.season
+        artist: isEpisode
           ? `${playback.name} · S${playback.season} E${playback.episode}`
           : String(playback.year || ""),
         album: "Nuvio",
@@ -2049,6 +2079,7 @@ export function renderPlayer() {
     el: root,
     destroy() {
       save(true);
+      settleProgress();
       clearTimeout(hideTimer);
       clearTimeout(pauseTimer);
       clearInterval(nextTimer);
