@@ -9,7 +9,15 @@
 // Guard rails, so it can't be used as a general proxy:
 // - only requests from the app's own site are served (Origin check),
 // - only video files are passed through (by content type),
-// - only GET/HEAD, only http(s), no cookies or credentials forwarded.
+// - only GET/HEAD, only http(s), no cookies or credentials forwarded,
+// - optional: only links to the hosts in the ALLOWED_HOSTS variable.
+//
+// A script can fake the Origin header, so on its own the Origin check only
+// stops other websites, not someone calling the relay directly. To lock it
+// down, set ALLOWED_HOSTS (Settings → Variables and Secrets on the Worker)
+// to a comma-separated list of the add-on and debrid hosts you use, e.g.
+// "torrentio.strem.fun, torbox.app, real-debrid.com". A host also allows
+// its subdomains. Left empty, any host is relayed, as before.
 //
 // Request: GET /?u=<encoded stream URL>   (Range header passed through)
 // Also: POST /log with a small JSON playback-problem report (optional LOG
@@ -62,6 +70,21 @@ const PASS_HEADERS = [
   "last-modified",
   "etag"
 ];
+
+function allowedHost(hostname, env) {
+  const list = String(env?.ALLOWED_HOSTS || "")
+    .split(",")
+    .map((h) =>
+      h
+        .trim()
+        .toLowerCase()
+        .replace(/^\*?\./, "")
+    )
+    .filter(Boolean);
+  if (!list.length) return true;
+  const host = String(hostname || "").toLowerCase();
+  return list.some((h) => host === h || host.endsWith(`.${h}`));
+}
 
 function cors(origin) {
   return {
@@ -128,6 +151,8 @@ export default {
     }
     if (target.protocol !== "https:" && target.protocol !== "http:")
       return reply(400, "Bad URL", allowed);
+    if (!allowedHost(target.hostname, env))
+      return reply(403, "This relay isn't set up for that host.", allowed);
 
     const headers = new Headers({ "User-Agent": "Mozilla/5.0 (Nuvio relay)" });
     const range = request.headers.get("Range");
