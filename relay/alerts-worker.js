@@ -201,6 +201,7 @@ export async function checkAll(env) {
       record.pending ||= [];
       const firstRun = !record.checkedAt;
       const shows = record.shows || [];
+      const found = [];
       // Start where the last run ran out of requests, so every show gets checked.
       const start = shows.length ? (Number(record.nextShow) || 0) % shows.length : 0;
       let reached = shows.length;
@@ -217,7 +218,7 @@ export async function checkAll(env) {
         // Only a newer release counts, not just different data for an old one.
         const newer = !record.seenAt[show.id] || latest.t > record.seenAt[show.id];
         if (before && before !== tag && newer && !firstRun)
-          record.pending.push({
+          found.push({
             id: show.id,
             name: show.name,
             season: latest.season,
@@ -228,8 +229,18 @@ export async function checkAll(env) {
         record.seenAt[show.id] = latest.t;
       }
       record.nextShow = shows.length ? (start + reached) % shows.length : 0;
-      record.pending = record.pending.slice(-20);
       record.checkedAt = Date.now();
+      // The device may have collected its list (/pending) or changed its
+      // shows (/subscribe) while the episodes were looked up: start from
+      // the stored record again, and add only what this run found.
+      const fresh = await env.SUBS.get(name, "json");
+      if (!fresh?.endpoint) continue; // unsubscribed meanwhile
+      record.shows = fresh.shows || record.shows;
+      record.pending = [...(fresh.pending || []), ...found].slice(-20);
+      record.notifiedAt = fresh.notifiedAt || 0;
+      // Saved before the push: the device asks for its list as soon as the
+      // push arrives, and must find it there.
+      await env.SUBS.put(name, JSON.stringify(record));
       // Wake the device once; again after a day if it never came to collect.
       if (
         record.pending.length &&
@@ -243,11 +254,15 @@ export async function checkAll(env) {
           continue;
         }
         if (status >= 200 && status < 300) {
-          record.notifiedAt = Date.now();
           sent += 1;
+          // Note the push, unless the device has already collected the list.
+          const after = await env.SUBS.get(name, "json");
+          if (after?.pending?.length) {
+            after.notifiedAt = Date.now();
+            await env.SUBS.put(name, JSON.stringify(after));
+          }
         }
       }
-      await env.SUBS.put(name, JSON.stringify(record));
     }
   } while (cursor);
   return sent;
