@@ -1,0 +1,18 @@
+# Deploys stream-worker.js as the live "nuvio-relay" Worker.
+# Used by .github/workflows/deploy-relay.yml (needs the CLOUDFLARE_API_TOKEN
+# repository secret). Anything set here replaces what's set in the dashboard.
+name = "nuvio-relay"
+main = "stream-worker.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+# Problem-report store (KV namespace "nuvio-relay-log").
+kv_namespaces = [
+  { binding = "LOG", id = "6877d5f8c90f4ee4b82fbb741e6603fd" }
+]
+
+[vars]
+# Add-on and debrid hosts the relay will fetch from (subdomains included).
+# If an MKV stops playing through the relay, check Playback Info for the
+# host and add it here.
+ALLOWED_HOSTS = "torrentio.strem.fun, torbox.app"

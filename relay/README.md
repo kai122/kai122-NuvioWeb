@@ -26,6 +26,16 @@ other hosts then get "This relay isn't set up for that host." If an MKV stops
 playing through the relay after this, check **Playback Info** for the host
 and add it. Leave the variable out to relay any host, as before.
 
+**Deploying from GitHub.** Changes to `stream-worker.js` or
+[`wrangler.toml`](wrangler.toml) on `main` deploy themselves to the
+`nuvio-relay` Worker through the **Deploy stream relay** workflow, which then
+checks `/health` and rolls back if it fails. It needs one repository secret,
+`CLOUDFLARE_API_TOKEN`: in Cloudflare open **My Profile → API Tokens →
+Create Token**, use the **Edit Cloudflare Workers** template, then add the
+token in GitHub under **Settings → Secrets and variables → Actions**. The
+`ALLOWED_HOSTS` list lives in `wrangler.toml`; a value set in the dashboard is
+replaced on the next deploy.
+
 **Problem reports** (optional): when **Settings → Media → Playback → Send
 playback problem reports** is on, the app sends a short note about streams
 that fail. Links are cut down to the server name, on the device and again in
