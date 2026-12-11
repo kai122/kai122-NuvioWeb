@@ -9,7 +9,15 @@
 // Guard rails, so it can't be used as a general proxy:
 // - only requests from the app's own site are served (Origin check),
 // - only video files are passed through (by content type),
-// - only GET/HEAD, only http(s), no cookies or credentials forwarded.
+// - only GET/HEAD, only http(s), no cookies or credentials forwarded,
+// - optional: only links to the hosts in the ALLOWED_HOSTS variable.
+//
+// A script can fake the Origin header, so on its own the Origin check only
+// stops other websites, not someone calling the relay directly. To lock it
+// down, set ALLOWED_HOSTS (Settings → Variables and Secrets on the Worker)
+// to a comma-separated list of the add-on and debrid hosts you use, e.g.
+// "torrentio.strem.fun, torbox.app, real-debrid.com". A host also allows
+// its subdomains. Left empty, any host is relayed, as before.
 //
 // Request: GET /?u=<encoded stream URL>   (Range header passed through)
 // Also: POST /log with a small JSON playback-problem report (optional LOG
@@ -21,6 +29,35 @@ const ALLOWED_ORIGINS = [
 ];
 const VIDEO_TYPES =
   /^(video\/|audio\/|application\/(octet-stream|x-matroska|mp4|vnd\.apple\.mpegurl|x-mpegurl|force-download|binary))/i;
+// Problem reports: at most this many per minute from one address (per worker
+// instance; a light brake, not a hard limit), and any link inside a report
+// is cut down to its server name before it's stored, in case an older copy
+// of the app sends one.
+const LOG_PER_MINUTE = 20;
+const logCounts = new Map(); // ip -> { minute, count }
+const LINK_RE = /\b[a-z][a-z0-9+.-]*:\/\/([^\s/?#"'<>]+)[^\s"'<>]*/gi;
+function scrub(value, depth = 0) {
+  if (typeof value === "string") return value.replace(LINK_RE, (_, host) => `<${host}>`);
+  if (depth > 3 || !value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.slice(0, 20).map((v) => scrub(v, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value)
+      .slice(0, 30)
+      .map(([k, v]) => [k, scrub(v, depth + 1)])
+  );
+}
+function overLogLimit(ip) {
+  const minute = Math.floor(Date.now() / 60000);
+  const seen = logCounts.get(ip);
+  if (!seen || seen.minute !== minute) {
+    if (logCounts.size > 1000) logCounts.clear();
+    logCounts.set(ip, { minute, count: 1 });
+    return false;
+  }
+  seen.count += 1;
+  return seen.count > LOG_PER_MINUTE;
+}
+
 // Where add-on links led (per worker instance, short-lived).
 const resolved = new Map();
 const REMEMBER_MS = 20 * 60 * 1000;
@@ -33,6 +70,21 @@ const PASS_HEADERS = [
   "last-modified",
   "etag"
 ];
+
+function allowedHost(hostname, env) {
+  const list = String(env?.ALLOWED_HOSTS || "")
+    .split(",")
+    .map((h) =>
+      h
+        .trim()
+        .toLowerCase()
+        .replace(/^\*?\./, "")
+    )
+    .filter(Boolean);
+  if (!list.length) return true;
+  const host = String(hostname || "").toLowerCase();
+  return list.some((h) => host === h || host.endsWith(`.${h}`));
+}
 
 function cors(origin) {
   return {
@@ -70,6 +122,8 @@ export default {
     // failed), kept for 7 days in the LOG store so they can be looked at.
     if (url.pathname === "/log" && request.method === "POST") {
       if (!env?.LOG) return new Response(null, { status: 204, headers: cors(allowed) });
+      if (overLogLimit(request.headers.get("CF-Connecting-IP") || ""))
+        return reply(429, "Too many reports", allowed);
       const text = (await request.text()).slice(0, 4000);
       let entry;
       try {
@@ -77,6 +131,9 @@ export default {
       } catch (_) {
         return reply(400, "Bad report", allowed);
       }
+      if (!entry || typeof entry !== "object" || Array.isArray(entry))
+        return reply(400, "Bad report", allowed);
+      entry = scrub(entry);
       const key = `${new Date().toISOString()}-${Math.random().toString(36).slice(2, 8)}`;
       await env.LOG.put(key, JSON.stringify({ ...entry, country: request.cf?.country || "" }), {
         expirationTtl: 7 * 86400
@@ -94,6 +151,8 @@ export default {
     }
     if (target.protocol !== "https:" && target.protocol !== "http:")
       return reply(400, "Bad URL", allowed);
+    if (!allowedHost(target.hostname, env))
+      return reply(403, "This relay isn't set up for that host.", allowed);
 
     const headers = new Headers({ "User-Agent": "Mozilla/5.0 (Nuvio relay)" });
     const range = request.headers.get("Range");

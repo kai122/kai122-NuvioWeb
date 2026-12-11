@@ -3,6 +3,7 @@ import { store } from "./store.js";
 import { pref } from "./prefs.js";
 
 const responseCache = new Map();
+const MAX_CACHED = 300; // oldest answers are dropped beyond this
 
 async function getJSON(url, { timeout = 15000, cache = true } = {}) {
   if (cache && responseCache.has(url)) return responseCache.get(url);
@@ -19,6 +20,7 @@ async function getJSON(url, { timeout = 15000, cache = true } = {}) {
   })();
   if (cache) {
     responseCache.set(url, request);
+    while (responseCache.size > MAX_CACHED) responseCache.delete(responseCache.keys().next().value);
     request.catch(() => responseCache.delete(url));
   }
   return request;

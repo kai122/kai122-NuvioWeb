@@ -11,6 +11,7 @@
 
 const MS = window.ManagedMediaSource || window.MediaSource;
 const AHEAD_S = 75; // read at most this far ahead of the playhead
+const MIN_AHEAD_S = 20; // when Safari's buffer is full, read-ahead shrinks to no less than this
 const BEHIND_S = 40; // drop what's this far behind, to keep memory low
 const FRAGMENT_S = 2;
 
@@ -247,11 +248,10 @@ export async function openMkv(url, { timeoutMs = 20000 } = {}) {
 // file's default, otherwise the first one that plays.
 export function chooseAudio(handle, preferredLang = "") {
   const playable = handle.audio.filter((a) => a.playable);
-  const want = String(preferredLang || "")
-    .toLowerCase()
-    .slice(0, 2);
+  // Compare as three-letter codes, so "ja", "ja-JP" and "jpn" all match.
+  const want = iso6392(preferredLang);
   return (
-    (want && playable.find((a) => a.language.toLowerCase().startsWith(want))) ||
+    (want && playable.find((a) => iso6392(a.language) === want)) ||
     playable.find((a) => a.track.disposition?.default) ||
     playable[0] ||
     null
@@ -270,6 +270,7 @@ export function play(handle, videoEl, { startAt = 0, audioId = null, onError } =
   let destroyed = false;
   let reachedEnd = false;
   let readHead = 0; // how far (in seconds) the current read has appended
+  let aheadS = AHEAD_S; // shrinks if Safari says its buffer is full
 
   // ManagedMediaSource (iPhone/iPad) plays only when AirPlay is off for the
   // element or an AirPlay alternative is given; we have none for MKVs.
@@ -302,17 +303,22 @@ export function play(handle, videoEl, { startAt = 0, audioId = null, onError } =
     await idle();
   }
 
+  // Never skips a piece: a missing fragment stalls or corrupts the video.
+  // When Safari's buffer is full, drop what's behind the playhead, read less
+  // far ahead from now on, and wait for playback to make room.
   async function append(data, gen) {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (;;) {
       if (gen !== generation || destroyed) return;
       await idle();
+      // An audio switch or seek may have started while waiting.
+      if (gen !== generation || destroyed) return;
       try {
         sourceBuffer.appendBuffer(data);
         await idle();
         return;
       } catch (error) {
         if (error?.name !== "QuotaExceededError") throw error;
-        // Full: drop what's behind the playhead and wait for playback to move on.
+        aheadS = Math.max(MIN_AHEAD_S, Math.round(aheadS * 0.7));
         await trimBehind().catch(() => {});
         await sleep(1000);
       }
@@ -370,7 +376,7 @@ export function play(handle, videoEl, { startAt = 0, audioId = null, onError } =
       const takeVideo = !v.done && (a.done || v.value.timestamp <= a.value.timestamp);
       const packet = takeVideo ? v.value : a.value;
       // Far enough ahead: wait for the playhead (or a seek) before reading on.
-      while (packet.timestamp - videoEl.currentTime > AHEAD_S && gen === generation && !destroyed) {
+      while (packet.timestamp - videoEl.currentTime > aheadS && gen === generation && !destroyed) {
         await trimBehind().catch(() => {});
         await sleep(500);
       }
@@ -470,16 +476,27 @@ export function play(handle, videoEl, { startAt = 0, audioId = null, onError } =
     // Switch the audio track: restart from the current spot with the new one.
     async setAudio(id) {
       const next = handle.audio.find((a) => a.id === id && a.playable);
-      if (!next || next === audio || !sourceBuffer) return;
+      if (!next || next === audio || !sourceBuffer || destroyed) return;
+      // Stop the current reading loop first, so it can't append while the
+      // buffer is being changed (Safari throws InvalidStateError if it does).
+      generation += 1;
       audio = next;
-      const nextMime = mimeFor(handle.videoCodec, audio.codecString);
-      await idle();
-      if (nextMime !== mime && sourceBuffer.changeType) sourceBuffer.changeType(nextMime);
-      mime = nextMime;
       const at = videoEl.currentTime;
-      await idle();
-      sourceBuffer.remove(0, Infinity);
-      await idle();
+      try {
+        await idle();
+        if (destroyed) return;
+        if (source.readyState === "open") sourceBuffer.abort();
+        const nextMime = mimeFor(handle.videoCodec, audio.codecString);
+        if (nextMime !== mime && sourceBuffer.changeType) sourceBuffer.changeType(nextMime);
+        mime = nextMime;
+        await idle();
+        sourceBuffer.remove(0, Infinity);
+        await idle();
+      } catch (error) {
+        fail(error);
+        return;
+      }
+      if (destroyed) return;
       start(at);
       videoEl.currentTime = at;
     },

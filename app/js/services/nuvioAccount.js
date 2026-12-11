@@ -1,6 +1,7 @@
-// Nuvio account: code sign-in (like the TV apps) and a download of your
-// profiles, add-ons, Continue Watching, watched history and library.
-// Download only: nothing here writes to your Nuvio account.
+// Nuvio account: code sign-in (like the TV apps), a download of your
+// profiles, add-ons, Continue Watching, watched history and library, and
+// two-way sync: changes made here on a Nuvio profile are uploaded to the
+// account (unless "nuvio.upload" is turned off in Settings).
 import { store, PROFILE_COLORS } from "../store.js";
 import { fetchMeta } from "../addons.js";
 import { pref } from "../prefs.js";
@@ -618,6 +619,10 @@ function baselineKeys(profileId) {
   }
 }
 
+// What each Continue Watching entry looked like when it was last uploaded
+// (this app session only), so an upload sends just the entries that changed.
+const sentProgress = new Map(); // `${profileId}|${progress_key}` -> "position|duration"
+
 async function pushProgress(profileId) {
   const p = profileIndex(profileId);
   const entries = Object.values(store.readForProfile(profileId, "progress", {})).filter(
@@ -646,10 +651,15 @@ async function pushProgress(profileId) {
         progress_key: progressKey(e)
       };
     });
-  if (rows.length) {
+  const signature = (r) => `${r.position}|${r.duration}`;
+  const changed = rows.filter(
+    (r) => sentProgress.get(`${profileId}|${r.progress_key}`) !== signature(r)
+  );
+  if (changed.length) {
     await authed("/rest/v1/rpc/sync_push_watch_progress", {
-      body: { p_profile_id: p, p_entries: rows, p_origin_client_id: clientId() }
+      body: { p_profile_id: p, p_entries: changed, p_origin_client_id: clientId() }
     });
+    for (const r of changed) sentProgress.set(`${profileId}|${r.progress_key}`, signature(r));
   }
   rememberProgressKeys(
     profileId,
@@ -717,13 +727,12 @@ async function pushWatched(profileId) {
     });
   }
   // The baseline lists what the account has: only ids that get uploaded.
-  rememberWatched(
-    profileId,
-    ids.filter((id) =>
-      info[id]?.contentId
-        ? info[id].type !== "series" || info[id].episode != null
-        : /^(tt\d+):(\d+):(\d+)$/.test(String(id))
-    )
+  // It's recorded only once the upload succeeds: if it fails (offline), the
+  // next download must not read these as "un-marked on another device".
+  const baseline = ids.filter((id) =>
+    info[id]?.contentId
+      ? info[id].type !== "series" || info[id].episode != null
+      : /^(tt\d+):(\d+):(\d+)$/.test(String(id))
   );
   const items = ids
     .map((id) => {
@@ -744,7 +753,10 @@ async function pushWatched(profileId) {
     .filter(Boolean)
     // A whole series marked watched has no single episode to send.
     .filter((i) => i.type !== "series" || i.episode != null);
-  if (!items.length) return;
+  if (!items.length) {
+    rememberWatched(profileId, baseline);
+    return;
+  }
   await authed("/rest/v1/rpc/sync_push_watched_items", {
     body: {
       p_profile_id: profileIndex(profileId),
@@ -758,6 +770,7 @@ async function pushWatched(profileId) {
       }))
     }
   });
+  rememberWatched(profileId, baseline);
 }
 
 async function pushLibrary(profileId) {
@@ -881,7 +894,11 @@ export async function signOutEverywhere() {
   return cloudIds.length;
 }
 
-// Changes on a Nuvio profile are uploaded a few seconds later.
+// Changes on a Nuvio profile are uploaded a few seconds later. The player
+// saves the playing position every few seconds, so Continue Watching goes up
+// at most once a minute while playing, and straight away when playback is
+// paused or closed ("nuvio:progress-settled") or the app is left.
+const PROGRESS_UPLOAD_MS = 60000;
 window.addEventListener("nuvio:data", (event) => {
   const { kind, profileId } = event.detail || {};
   const push = PUSHERS[kind];
@@ -889,13 +906,27 @@ window.addEventListener("nuvio:data", (event) => {
     return;
   if (!pref("nuvio.upload", true)) return;
   const key = `${profileId}|${kind}`;
+  // An upload already waiting will send the latest data when it runs.
+  if (kind === "progress" && timers.has(key)) return;
   clearTimeout(timers.get(key)?.timer);
   const run = () => runPush(kind, profileId);
   timers.set(key, {
     run,
-    timer: setTimeout(() => {
-      timers.delete(key);
-      run();
-    }, 4000)
+    timer: setTimeout(
+      () => {
+        timers.delete(key);
+        run();
+      },
+      kind === "progress" ? PROGRESS_UPLOAD_MS : 4000
+    )
   });
+});
+window.addEventListener("nuvio:progress-settled", () => {
+  if (downloading) return;
+  for (const [key, { timer, run }] of timers) {
+    if (!key.endsWith("|progress")) continue;
+    clearTimeout(timer);
+    timers.delete(key);
+    run();
+  }
 });

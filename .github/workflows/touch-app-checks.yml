@@ -1,0 +1,30 @@
+name: Touch app checks
+
+# Lint and tests for the touch app (app/) and its Cloudflare workers (relay/).
+# Runs on pull requests only; it doesn't build or deploy anything.
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - "relay/**"
+      - "scripts/touch/**"
+      - "eslint.config.mjs"
+      - "package.json"
+      - ".github/workflows/touch-app-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint:touch
+      - run: npx prettier --check app/js relay scripts/touch
+      - run: npm run test:touch

@@ -805,21 +805,21 @@ export const PAGES = {
         t: "toggle",
         pref: "pb.streamRelay",
         title: "Use stream relay when needed",
-        sub: "Some hosts (like TorBox) don't let the app read their files. Your relay on Cloudflare fetches them for the repackager. Only video passes through it, and only for this app.",
+        sub: "Some hosts (like TorBox) don't let the app read their files. A relay on Cloudflare fetches them for the repackager: the one this site's owner runs, unless you enter your own below. Only video passes through it, and only for this app.",
         def: true
       },
       {
         t: "toggle",
         pref: "pb.reports",
-        title: "Send playback problem reports to your relay",
-        sub: "When a stream won't play, a short note (add-on, server name, file title, error) is kept on your Cloudflare relay for 7 days, so it can be fixed. Never the link or your keys.",
-        def: true
+        title: "Send playback problem reports to the relay",
+        sub: "When a stream won't play, a short note (add-on, server name, file title, error) is kept for 7 days on the stream relay's Cloudflare account (this site's owner, unless you entered your own relay), so it can be fixed. Links are cut down to the server name, so your keys aren't sent.",
+        def: false
       },
       {
         t: "text",
         pref: "pb.streamRelayUrl",
         title: "Stream relay address",
-        sub: "Leave empty to use the one set up for you.",
+        sub: "Leave empty to use the one run by this site's owner.",
         ph: "https://nuvio-relay.yourname.workers.dev",
         secret: false
       }

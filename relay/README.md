@@ -16,6 +16,22 @@ To run your own instead: create a Worker named `nuvio-relay` (Compute
 Playback → Stream relay address**. If you host the app somewhere other than
 kai122.github.io, add that site to `ALLOWED_ORIGINS` at the top of the file.
 
+**Locking it down (recommended).** The site check stops other websites, but
+a script can pretend to be the app. To stop strangers using the relay for
+other downloads, add a variable in the worker: **Settings → Variables and
+Secrets → Add**, type **Text**, name `ALLOWED_HOSTS`, value a comma-separated
+list of the add-on and debrid hosts your links start with, for example
+`torrentio.strem.fun, torbox.app`. A host also covers its subdomains. Links to
+other hosts then get "This relay isn't set up for that host." If an MKV stops
+playing through the relay after this, check **Playback Info** for the host
+and add it. Leave the variable out to relay any host, as before.
+
+**Problem reports** (optional): when **Settings → Media → Playback → Send
+playback problem reports** is on, the app sends a short note about streams
+that fail. Links are cut down to the server name, on the device and again in
+the relay. To keep them, add a KV namespace binding named `LOG`; reports
+expire after 7 days. The setting is off by default.
+
 ---
 
 # IntroDB relay (for "Skip Intro" on TV shows and movies)

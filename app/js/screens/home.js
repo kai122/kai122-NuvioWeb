@@ -232,7 +232,9 @@ function openEntry({ kind, upcoming, airDate, isNew, updatedAt, released, ...ent
 function continueWatchingRows() {
   if (!pref("cw.show", true)) return [];
   const progress = store.continueWatching().map((e) => ({ ...e, kind: "progress" }));
-  const inProgressSeries = new Set(progress.filter((e) => e.season).map((e) => e.metaId));
+  const inProgressSeries = new Set(
+    progress.filter((e) => e.season != null && e.season !== "").map((e) => e.metaId)
+  );
   const showUnaired = !!pref("cw.unaired", false);
   const now = Date.now();
   const nextUp = Object.values(store.nextUpMap())
