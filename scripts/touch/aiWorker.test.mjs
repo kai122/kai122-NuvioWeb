@@ -88,7 +88,7 @@ test("picks come back cleaned, de-duplicated and capped", async () => {
   const prompt = e.calls[0].input.messages[1].content;
   assert.match(prompt, /Severance \(2022\)/);
   assert.match(prompt, /- Lost/);
-  assert.equal(e.calls[0].input.response_format.type, "json_schema");
+  assert.match(prompt, /Reply with only this JSON/);
 });
 
 test("answers that arrive as text with JSON inside still work", () => {
