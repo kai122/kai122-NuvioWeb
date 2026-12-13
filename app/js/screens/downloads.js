@@ -8,6 +8,7 @@ import { isStandalone } from "../install.js";
 import {
   downloads,
   downloadsSupported,
+  downloadsProblem,
   storageInfo,
   pauseDownload,
   resumeDownload,
@@ -141,7 +142,7 @@ export function renderDownloads() {
     fill(
       notes,
       !downloadsSupported()
-        ? h("p.downloads-note", {}, "This browser can't save videos for offline viewing.")
+        ? h("p.downloads-note", {}, `Can't download on this device: ${downloadsProblem()}.`)
         : null,
       downloadsSupported() && !isStandalone()
         ? h(

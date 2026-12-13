@@ -79,7 +79,10 @@ async function networkFirst(request) {
     if (cached) return cached;
   }
   const cache = await caches.open(CACHE);
-  const network = fetch(request).then(async (response) => {
+  // "no-cache" asks the server every time (a quick "not changed" when nothing
+  // is new), so a fix is picked up at once rather than after the browser's
+  // own 10-minute cache runs out.
+  const network = fetch(new Request(request.url, { cache: "no-cache" })).then(async (response) => {
     if (response.ok && response.type === "basic" && !response.redirected) {
       cache.put(request, response.clone());
       return response;

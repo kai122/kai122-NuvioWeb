@@ -118,9 +118,13 @@ export function sortDownloads(list) {
 // Whether this browser can keep videos in the app's own storage. Checked on the
 // page, where browsers (Safari included) don't show the worker-only file
 // writer, so only what the page can see is checked here.
+export function offlineSaveProblem(scope) {
+  if (typeof scope.Worker !== "function") return "this browser can't run background downloads";
+  if (typeof scope.navigator?.storage?.getDirectory !== "function")
+    return "this browser has no private file storage for apps";
+  return "";
+}
+
 export function canSaveOffline(scope) {
-  return (
-    typeof scope.Worker === "function" &&
-    typeof scope.navigator?.storage?.getDirectory === "function"
-  );
+  return !offlineSaveProblem(scope);
 }
