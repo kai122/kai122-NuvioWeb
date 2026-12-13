@@ -110,7 +110,9 @@ export function skeletonPosters(count = 9) {
 
 // Continue Watching card. Styles: card (landscape), wide (info-dense), poster.
 // entry.kind is "progress" (resume) or "next" (Next Up episode).
-export function cwCard(entry, onOpen) {
+// onMore(entry): the "..." button and a long press (or right-click) open the
+// card's options, e.g. Remove from Continue Watching.
+export function cwCard(entry, onOpen, { onMore } = {}) {
   const style = pref("cw.style", "card");
   const isNext = entry.kind === "next";
   const remaining = isNext ? 0 : Math.max(0, Math.round((entry.duration - entry.time) / 60));
@@ -128,12 +130,42 @@ export function cwCard(entry, onOpen) {
       : entry.isNew
         ? "New Episode"
         : "Next Up";
-  return h(
+  let pressTimer = 0;
+  let longPressed = false;
+  const startPress = () => {
+    if (!onMore) return;
+    longPressed = false;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => {
+      longPressed = true;
+      navigator.vibrate?.(10);
+      onMore(entry);
+    }, 550);
+  };
+  const cancelPress = () => clearTimeout(pressTimer);
+  const card = h(
     "button.cw-card",
     {
       type: "button",
       class: `is-${style} ${blur ? "is-blurred" : ""} ${entry.upcoming ? "is-upcoming" : ""} ${entry.isNew ? "is-new" : ""}`,
-      onclick: () => onOpen(entry),
+      onclick: (event) => {
+        if (longPressed) {
+          longPressed = false;
+          event.preventDefault();
+          return;
+        }
+        onOpen(entry);
+      },
+      oncontextmenu: onMore
+        ? (event) => {
+            event.preventDefault();
+            if (!longPressed) onMore(entry);
+          }
+        : null,
+      ontouchstart: startPress,
+      ontouchmove: cancelPress,
+      ontouchend: cancelPress,
+      ontouchcancel: cancelPress,
       "aria-label": entry.name
     },
     h("span.cw-art", {}, img(art, "cw-img", "")),
@@ -157,6 +189,25 @@ export function cwCard(entry, onOpen) {
           })
         )
   );
+  if (onMore)
+    card.append(
+      h(
+        "span.cw-more",
+        {
+          role: "button",
+          tabindex: "0",
+          "aria-label": `Options for ${entry.name}`,
+          onclick: (event) => {
+            event.stopPropagation();
+            event.preventDefault();
+            onMore(entry);
+          },
+          ontouchstart: (event) => event.stopPropagation()
+        },
+        icon("more", 18)
+      )
+    );
+  return card;
 }
 
 export function pageHeader(title, trailing) {

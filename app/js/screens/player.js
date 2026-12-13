@@ -7,6 +7,7 @@ import { fetchSubtitles, fetchMeta, preloadStreams, fetchStreams } from "../addo
 import { PAGES } from "../settings/schema.js";
 import { seriesEpisodes, episodeContext, isReleased } from "./detail.js";
 import { fetchSkipSegments } from "../services/skip.js";
+import { runAutoLibrary, createWatchTracker } from "../smart.js";
 import {
   createStreamList,
   playability,
@@ -576,7 +577,17 @@ export function renderPlayer() {
           episode: null,
           title: playback.name || ""
         });
-      else updateNextUp();
+      else {
+        updateNextUp();
+        runAutoLibrary({
+          id: playback.metaId,
+          name: meta?.name || playback.name,
+          poster: meta?.poster || playback.poster,
+          background: meta?.background || playback.background,
+          logo: meta?.logo || playback.logo,
+          year: meta?.year || meta?.releaseInfo || playback.year
+        }).catch(() => {});
+      }
       return;
     }
     if (video.currentTime < 5) return;
@@ -1547,7 +1558,17 @@ export function renderPlayer() {
     renderToolbar();
     syncTime();
   });
+  // Watch time for the Stats screen (kept on this device).
+  const watchTracker = createWatchTracker(() => ({
+    metaId: playback.metaId || playback.videoId,
+    name: meta?.name || playback.name,
+    type: playback.type || meta?.type,
+    poster: meta?.poster || playback.poster,
+    year: meta?.year || meta?.releaseInfo || playback.year,
+    genres: meta?.genres || meta?.genre || []
+  }));
   video.addEventListener("timeupdate", () => {
+    watchTracker.tick(video.currentTime, !video.paused && !isStatusClip());
     syncTime();
     save(false);
     checkNext();
@@ -1561,6 +1582,7 @@ export function renderPlayer() {
     wake();
   });
   video.addEventListener("pause", () => {
+    watchTracker.pause();
     syncPlayState();
     save(true);
     settleProgress();
@@ -1568,6 +1590,7 @@ export function renderPlayer() {
     wake();
   });
   video.addEventListener("ended", () => {
+    watchTracker.pause();
     save(true);
     if (isStatusClip()) return;
     if (nextVideo && !nextDismissed && pref("pb.autoNext", true)) playNext();
@@ -2231,6 +2254,7 @@ export function renderPlayer() {
   return {
     el: root,
     destroy() {
+      watchTracker.pause();
       save(true);
       settleProgress();
       clearTimeout(hideTimer);

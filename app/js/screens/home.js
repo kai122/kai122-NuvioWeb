@@ -7,6 +7,9 @@ import { resumeEntry, openStreams } from "./streams.js";
 import { pref } from "../prefs.js";
 import { collectionSections } from "./collections.js";
 import { fetchRatings } from "../services/mdblist.js";
+import { openSheet, optionList, toast } from "../sheet.js";
+import { isHidden } from "../smartCore.js";
+import { picksSection } from "./picks.js";
 
 const HERO_COUNT = 8;
 const HERO_INTERVAL_MS = 8000;
@@ -229,7 +232,38 @@ function openEntry({ kind, upcoming, airDate, isNew, updatedAt, released, ...ent
 // Continue Watching = in-progress items plus Next Up episodes.
 // Sort: default (most recent first), streaming (in progress first, then Next
 // Up), split (unaired Next Up episodes get their own "Upcoming" row).
-function continueWatchingRows() {
+// The options sheet for a Continue Watching card (the "..." button or a
+// long press).
+function cwOptions(entry, redraw) {
+  const isShow = entry.season != null && entry.season !== "";
+  const sheet = openSheet({
+    title: entry.name,
+    content: optionList(
+      [
+        { value: "remove", label: "Remove from Continue Watching" },
+        { value: "open", label: isShow ? "Go to show" : "Go to movie" }
+      ],
+      {
+        onSelect: (value) => {
+          sheet.close();
+          if (value === "remove") {
+            store.hideFromContinueWatching(entry);
+            redraw();
+            toast(`Removed ${entry.name} from Continue Watching`);
+          } else {
+            openDetail({
+              id: entry.metaId || entry.videoId,
+              type: entry.type || (isShow ? "series" : "movie"),
+              poster: entry.poster
+            });
+          }
+        }
+      }
+    )
+  });
+}
+
+function continueWatchingRows(redraw = () => {}) {
   if (!pref("cw.show", true)) return [];
   const progress = store.continueWatching().map((e) => ({ ...e, kind: "progress" }));
   const inProgressSeries = new Set(
@@ -237,8 +271,10 @@ function continueWatchingRows() {
   );
   const showUnaired = !!pref("cw.unaired", false);
   const now = Date.now();
+  const hidden = store.cwHidden();
   const nextUp = Object.values(store.nextUpMap())
     .filter((e) => !inProgressSeries.has(e.metaId))
+    .filter((e) => !isHidden(e, hidden))
     .map((e) => {
       const air = new Date(e.released || "").getTime();
       const upcoming = Number.isFinite(air) && air > now;
@@ -275,7 +311,9 @@ function continueWatchingRows() {
   ]) {
     if (!entries.length) continue;
     const { section, track } = rowSection(title, { className: `row-cw is-${style}` });
-    entries.forEach((entry) => track.append(cwCard(entry, openEntry)));
+    entries.forEach((entry) =>
+      track.append(cwCard(entry, openEntry, { onMore: (e) => cwOptions(e, redraw) }))
+    );
     out.push(section);
   }
   return out;
@@ -285,11 +323,16 @@ export function renderHome() {
   const root = h("div.screen.screen-home");
   const heroSlot = h("div.hero-slot", {}, heroSkeleton());
   const cwSlot = h("div");
+  const picksSlot = h("div");
   const rows = h("div.rows");
   // Collections: pinned ones above the catalog rows, the rest below.
   const pinnedCollections = h("div.collection-rows", {}, collectionSections({ pinned: true }));
   const otherCollections = h("div.collection-rows", {}, collectionSections({ pinned: false }));
-  root.append(heroSlot, cwSlot, pinnedCollections, rows, otherCollections);
+  root.append(heroSlot, cwSlot, picksSlot, pinnedCollections, rows, otherCollections);
+  const drawCw = () => fill(cwSlot, ...continueWatchingRows(drawCw));
+  picksSection()
+    .then((section) => section && fill(picksSlot, section))
+    .catch(() => {});
   let hero = null;
 
   const observer =
@@ -390,7 +433,7 @@ export function renderHome() {
   return {
     el: root,
     onShow() {
-      fill(cwSlot, ...continueWatchingRows());
+      drawCw();
     },
     destroy() {
       hero?.stop();

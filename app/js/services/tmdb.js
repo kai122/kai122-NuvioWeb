@@ -504,3 +504,43 @@ export async function companyDetails(kind, id) {
     rows
   };
 }
+
+// Finds a title by name (and year when known). Returns a card item, or null.
+export async function searchTmdb(type, title, year) {
+  if (!tmdbAvailable() || !title) return null;
+  const kind = type === "movie" ? "movie" : "tv";
+  const yearKey = kind === "tv" ? "first_air_date_year" : "year";
+  const run = (withYear) =>
+    get(`/search/${kind}`, {
+      query: title,
+      include_adult: "false",
+      language: language(),
+      [yearKey]: withYear && /^\d{4}$/.test(String(year || "")) ? year : ""
+    });
+  let data = await run(true);
+  if (!data?.results?.length && year) data = await run(false);
+  const hit = (data?.results || []).find((r) => r.poster_path) || data?.results?.[0];
+  return hit ? tmdbCard(hit, kind) : null;
+}
+
+// TMDB's own "more like this" for one title, as card items.
+export async function tmdbRecommendations(type, tmdbId) {
+  if (!tmdbAvailable() || !tmdbId) return [];
+  const kind = type === "movie" || type === "tv" ? type : kindOf(type);
+  const data = await get(`/${kind}/${tmdbId}/recommendations`, { language: language() });
+  return (data?.results || []).filter((r) => r.poster_path).map((r) => tmdbCard(r, kind));
+}
+
+function tmdbCard(r, kind) {
+  const date = r.first_air_date || r.release_date || "";
+  return {
+    id: `tmdb:${r.id}`,
+    tmdbId: r.id,
+    type: kind === "tv" ? "series" : "movie",
+    name: r.name || r.title || "",
+    poster: image(r.poster_path, "w342"),
+    background: image(r.backdrop_path, "w780"),
+    year: date.slice(0, 4),
+    description: r.overview || ""
+  };
+}

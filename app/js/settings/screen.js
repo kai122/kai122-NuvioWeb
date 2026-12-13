@@ -57,6 +57,7 @@ const NAV_ICONS = {
   layout: "grid",
   content: "search",
   playback: "play",
+  librarystats: "chart",
   integrations: "link",
   tracking: "sort",
   notifications: "bell",
@@ -217,7 +218,11 @@ function renderRow(row, ctx) {
       return rowShell({
         title: row.title,
         sub: row.sub,
-        trailing: h("span.settings-value", {}, value ? (row.secret ? "Set" : value) : "Not set"),
+        trailing: h(
+          "span.settings-value",
+          {},
+          value ? (row.secret ? "Set" : value) : row.empty || "Not set"
+        ),
         onClick: () => openTextSheet(row, ctx.refresh)
       });
     }

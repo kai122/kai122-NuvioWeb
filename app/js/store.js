@@ -1,5 +1,7 @@
 // Everything is kept on this device (localStorage). All access is guarded so
 // private mode or blocked storage never breaks the app.
+import { isHidden } from "./smartCore.js";
+
 const PREFIX = "nuvioTouch.";
 
 function read(key, fallback) {
@@ -73,7 +75,10 @@ export const store = {
       "watchedInfo",
       "addons",
       "addonsDisabled",
-      "collections"
+      "collections",
+      "cwHidden",
+      "autoLibrarySkip",
+      "watchLog"
     ]) {
       try {
         localStorage.removeItem(`${PREFIX}${key}.${id}`);
@@ -223,8 +228,11 @@ export const store = {
   toggleSaved(item) {
     const list = this.library();
     const index = list.findIndex((entry) => entry.id === item.id);
-    if (index >= 0) list.splice(index, 1);
-    else
+    if (index >= 0) {
+      const [removed] = list.splice(index, 1);
+      // Removed by hand: don't add it back automatically later.
+      if ((removed?.type || item.type) === "series") this.skipAutoLibrary(item.id);
+    } else
       list.unshift({
         id: item.id,
         type: item.type,
@@ -237,6 +245,60 @@ export const store = {
       });
     this.saveScoped("library", list);
     return index < 0;
+  },
+
+  // Shows the user took out of the Library themselves (auto-add leaves them).
+  autoLibrarySkip() {
+    return this.scoped("autoLibrarySkip", []);
+  },
+  skipAutoLibrary(id) {
+    const list = this.autoLibrarySkip().filter((x) => x !== id);
+    list.unshift(id);
+    write(`autoLibrarySkip.${this.activeProfileId}`, list.slice(0, 500));
+  },
+  // Adds a title to the Library (auto-add). Returns false if it was there.
+  addToLibrary(item, extra = {}) {
+    const list = this.library();
+    if (list.some((entry) => entry.id === item.id)) return false;
+    list.unshift({
+      id: item.id,
+      type: item.type,
+      name: item.name,
+      poster: item.poster,
+      background: item.background,
+      logo: item.logo,
+      year: item.year,
+      addedAt: Date.now(),
+      ...extra
+    });
+    this.saveScoped("library", list);
+    return true;
+  },
+
+  // Continue Watching entries removed by hand: metaId -> when.
+  cwHidden() {
+    return this.scoped("cwHidden", {});
+  },
+  // Removes a title from Continue Watching: its progress is deleted (and the
+  // deletion syncs to the Nuvio account), and its Next Up card stays hidden
+  // until that title is played again.
+  hideFromContinueWatching(entry) {
+    const key = entry.metaId || entry.videoId;
+    if (!key) return;
+    const map = this.progressMap();
+    let changed = false;
+    for (const [id, e] of Object.entries(map)) {
+      if (id === entry.videoId || (entry.metaId && e.metaId === entry.metaId)) {
+        delete map[id];
+        changed = true;
+      }
+    }
+    if (changed) this.saveScoped("progress", map);
+    const hidden = this.cwHidden();
+    hidden[key] = Date.now();
+    const keys = Object.keys(hidden).sort((a, b) => hidden[b] - hidden[a]);
+    for (const k of keys.slice(300)) delete hidden[k];
+    write(`cwHidden.${this.activeProfileId}`, hidden);
   },
 
   progressMap() {
@@ -255,8 +317,10 @@ export const store = {
   continueWatching() {
     // One card per show: the episode watched most recently.
     const seen = new Set();
+    const hidden = this.cwHidden();
     return Object.values(this.progressMap())
       .filter((entry) => entry.duration > 0 && entry.time / entry.duration < 0.95)
+      .filter((entry) => !isHidden(entry, hidden))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .filter((entry) => {
         const key = entry.season != null && entry.metaId ? entry.metaId : entry.videoId;

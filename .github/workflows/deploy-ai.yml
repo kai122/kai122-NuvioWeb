@@ -1,0 +1,68 @@
+name: Deploy AI worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "relay/ai-worker.js"
+      - "relay/wrangler.ai.toml"
+      - ".github/workflows/deploy-ai.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-deploy
+  cancel-in-progress: false
+
+env:
+  AI_URL: https://nuvio-ai.nuvio-ff2c9472.workers.dev
+  APP_ORIGIN: https://kai122.github.io
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Check for the Cloudflare token
+        id: token
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN isn't set, so the AI worker wasn't deployed."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ok == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.ok == 'true'
+        with:
+          node-version: 22
+
+      - name: Deploy
+        if: steps.token.outputs.ok == 'true'
+        working-directory: relay
+        run: npx --yes wrangler@4 deploy --config wrangler.ai.toml
+
+      - name: Check the live worker
+        if: steps.token.outputs.ok == 'true'
+        run: |
+          sleep 10
+          health=$(curl -s -m 20 "$AI_URL/health" || true)
+          echo "health: $health"
+          [ "$health" = "ok" ] || { echo "::error::/health didn't return ok"; exit 1; }
+          # Requests from other sites are refused.
+          code=$(curl -s -o /dev/null -w "%{http_code}" -m 20 -X POST -H "Origin: https://example.com" "$AI_URL/picks" || true)
+          echo "foreign origin: $code"
+          [ "$code" = "403" ] || { echo "::error::a foreign site wasn't refused"; exit 1; }
+          # One real request, to check the model answers (uses about 200 free Neurons).
+          answer=$(curl -s -m 60 -X POST -H "Origin: $APP_ORIGIN" -H "Content-Type: application/json" \
+            -d '{"likes":[{"t":"Severance","k":"tv","y":"2022"},{"t":"Dark","k":"tv","y":"2017"}]}' \
+            "$AI_URL/picks" || true)
+          echo "picks: $answer"
+          echo "$answer" | grep -q '"title"' || echo "::warning::The model didn't return picks. The app falls back to TMDB suggestions."
