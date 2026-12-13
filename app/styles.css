@@ -5347,7 +5347,8 @@ html.is-standalone body {
   font-weight: 700;
 }
 
-.stream-card .stream-download {
+.stream-card .stream-download,
+.stream-card .stream-cast {
   width: 46px;
 }
 .option-text {

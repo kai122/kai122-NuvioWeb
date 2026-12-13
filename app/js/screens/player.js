@@ -48,6 +48,8 @@ import {
   openDownloadSheet
 } from "../downloads.js";
 import { canDownloadUrl } from "../downloadsCore.js";
+import { canCast } from "../castCore.js";
+import { castAvailable, playOnTv } from "../services/cast.js";
 import { playMethod } from "../playbackCore.js";
 import { isTvMode, keyAction, pickNext } from "../tvCore.js";
 
@@ -287,6 +289,9 @@ export function renderPlayer() {
 
   // --- State ------------------------------------------------------------------
   const saved = store.progressMap()[playback.videoId];
+  // Where to start: the point sent with Play on TV, else where it stopped.
+  const resumeAt =
+    Number(playback.startAt) > 0 ? Number(playback.startAt) : saved?.time > 5 ? saved.time : 0;
   let lastSave = 0;
   let hideTimer = null;
   let locked = false;
@@ -323,6 +328,7 @@ export function renderPlayer() {
       tool("cc", "Subtitles", openSubtitlesPanel, Boolean(activeSubtitle)),
       audioTracks().length > 1 ? tool("audio", "Audio", openAudio) : null,
       offline ? null : tool("layers", "Sources", openSources),
+      castAvailable() && canCast(playback) ? tool("tv", "Play on TV", sendToTv) : null,
       !offline && canDownloadUrl(playback.url)
         ? tool("download", "Download to watch offline", () =>
             openDownloadSheet(playback, { ...playback, stream: playback.stream })
@@ -351,6 +357,16 @@ export function renderPlayer() {
       )
     );
     fill(toolbar, ...items.filter(Boolean));
+  }
+
+  // Play on TV: the TV starts where the iPad is, and the iPad pauses.
+  let casting = false;
+  async function sendToTv() {
+    if (casting) return;
+    casting = true;
+    const result = await playOnTv(playback, { startAt: video.currentTime || 0 });
+    casting = false;
+    if (result.ok) video.pause();
   }
 
   function applySubtitleStyle() {
@@ -1569,8 +1585,8 @@ export function renderPlayer() {
   video.addEventListener("loadedmetadata", () => {
     setLoading("Loading video…");
     // Resume where this movie or episode stopped, whichever source played it.
-    if (!resumed && saved && saved.time > 5 && saved.time < video.duration - 10) {
-      video.currentTime = saved.time;
+    if (!resumed && resumeAt > 0 && resumeAt < video.duration - 10) {
+      video.currentTime = resumeAt;
     }
     resumed = true;
     applyAudioPreference();
@@ -2481,10 +2497,11 @@ export function renderPlayer() {
   writeJSON(LAST_PLAYER_KEY, {
     ...playback,
     stream: undefined,
+    startAt: undefined,
     profileId: store.activeProfileId,
     at: Date.now()
   });
-  loadSource(playback.url, saved && saved.time > 5 ? saved.time : 0);
+  loadSource(playback.url, resumeAt);
   video.play().catch(() => {
     /* autoplay may need a tap; the play button is shown */
   });

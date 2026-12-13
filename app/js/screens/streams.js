@@ -6,6 +6,7 @@ import { store } from "../store.js";
 import { pref } from "../prefs.js";
 import { probeStream, describeCodec } from "../mkvprobe.js";
 import { openDownloadSheet } from "../downloads.js";
+import { castAvailable, playOnTv } from "../services/cast.js";
 
 const LINK_REUSE_MS = 48 * 3600 * 1000;
 
@@ -274,6 +275,17 @@ export function renderStreams() {
   const list = createStreamList(context, {
     onPlay: play,
     onDownload: (choice) => openDownloadSheet(context, choice),
+    // Play on TV: starts where this movie or episode stopped, if it did.
+    onCast: castAvailable()
+      ? (choice) => {
+          // A source was chosen: stop choosing one automatically.
+          decided = true;
+          clearTimeout(timer);
+          banner.classList.add("is-hidden");
+          const saved = store.progressMap()[context.videoId];
+          playOnTv({ ...context, ...choice }, { startAt: saved?.time > 5 ? saved.time : 0 });
+        }
+      : null,
     onExternal: (url, tryHere, needsPlayer) =>
       openExternalSheet(
         url,
