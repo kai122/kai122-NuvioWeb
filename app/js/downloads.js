@@ -1,0 +1,731 @@
+// Offline downloads: save a film or episode on this device and play it in
+// Nuvio with no internet (a flight, the underground).
+//
+// Where things live (all in this app's own storage on the iPad; there's no
+// server or database involved):
+// - the video file: the app's private file area (Origin Private File
+//   System), written by downloadWorker.js, as it came from the source. MKVs
+//   are repackaged for Safari when they play, the same way as streaming;
+// - the list of downloads: localStorage;
+// - subtitles for your languages: saved next to it when the download starts;
+// - posters and backgrounds: the service worker keeps a copy for offline.
+//
+// iPadOS only lets a web app work while it's open on screen, so downloads
+// run while Nuvio is open and carry on from where they stopped next time.
+import { h, icon, safeHttpUrl } from "./dom.js";
+import { openSheet, toast } from "./sheet.js";
+import { pref } from "./prefs.js";
+import { fetchStreams, fetchSubtitles, fetchMeta } from "./addons.js";
+import { isActionStream, choiceFor } from "./streamlist.js";
+import { relayed, DEFAULT_STREAM_RELAY } from "./remux.js";
+import { languageName, decodeSubtitleBytes } from "./subtitles.js";
+import {
+  expectedBytes,
+  formatBytes,
+  canDownloadUrl,
+  downloadId,
+  nextDownloaded,
+  followingEpisodes,
+  sortDownloads
+} from "./downloadsCore.js";
+
+const LIST_KEY = "nuvioTouch.downloads";
+const SUB_LANG_KEY = "nuvioTouch.subtitleLanguage";
+const EXTRAS_CACHE = "nuvio-downloads";
+export const ART_CACHE = "nuvio-downloads-art";
+const SAVE_PROGRESS_MS = 5000;
+const MAX_QUIET_RETRIES = 6;
+
+const supported = () =>
+  typeof Worker !== "undefined" &&
+  !!navigator.storage?.getDirectory &&
+  typeof FileSystemFileHandle !== "undefined" &&
+  "createSyncAccessHandle" in FileSystemFileHandle.prototype;
+export const downloadsSupported = supported;
+
+// --- The list -------------------------------------------------------------------
+let list = load();
+function load() {
+  try {
+    const data = JSON.parse(localStorage.getItem(LIST_KEY) || "[]");
+    return Array.isArray(data) ? data.filter((e) => e && e.id) : [];
+  } catch (_) {
+    return [];
+  }
+}
+let lastSaved = 0;
+function save() {
+  lastSaved = Date.now();
+  try {
+    localStorage.setItem(LIST_KEY, JSON.stringify(list));
+  } catch (_) {
+    /* full; the files are still there */
+  }
+}
+function changed({ persist = true } = {}) {
+  if (persist) save();
+  window.dispatchEvent(new CustomEvent("nuvio:downloads"));
+}
+
+export function downloads() {
+  return sortDownloads(list);
+}
+export function getDownload(id) {
+  return list.find((e) => e.id === id) || null;
+}
+// The finished download of a video, if there is one.
+export function downloadFor(videoId) {
+  return list.find((e) => e.videoId === videoId && e.status === "done") || null;
+}
+function anyFor(videoId) {
+  return list.find((e) => e.videoId === videoId) || null;
+}
+export function nextDownloadedAfter(entry) {
+  return nextDownloaded(list, entry);
+}
+
+// --- Files ----------------------------------------------------------------------
+async function folder() {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle("downloads", { create: true });
+}
+
+// The saved video as a File (read from the iPad's storage as it plays).
+export async function downloadedFile(id) {
+  const dir = await folder();
+  const handle = await dir.getFileHandle(`${id}.video`);
+  return handle.getFile();
+}
+
+function extrasKey(id, what) {
+  return new URL(`__downloads/${encodeURIComponent(id)}/${what}`, location.href).href;
+}
+
+// Subtitles saved with the download: [{ id, lang, addonName, text }].
+export async function downloadedSubtitles(id) {
+  try {
+    const cache = await caches.open(EXTRAS_CACHE);
+    const hit = await cache.match(extrasKey(id, "subtitles"));
+    const data = hit ? await hit.json() : [];
+    return Array.isArray(data) ? data : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+export async function storageInfo() {
+  let usage = 0;
+  let quota = 0;
+  let persisted = false;
+  try {
+    ({ usage = 0, quota = 0 } = (await navigator.storage?.estimate?.()) || {});
+  } catch (_) {
+    /* unknown */
+  }
+  try {
+    persisted = !!(await navigator.storage?.persisted?.());
+  } catch (_) {
+    /* unknown */
+  }
+  const used = list.reduce((sum, e) => sum + (Number(e.received) || 0), 0);
+  return { used, free: Math.max(0, quota - usage), quota, persisted };
+}
+
+// Ask iPadOS to keep this app's storage when space runs low. Safari tends to
+// say yes for Home Screen apps.
+async function askToKeep() {
+  try {
+    if (navigator.storage?.persist && !(await navigator.storage.persisted())) {
+      await navigator.storage.persist();
+    }
+  } catch (_) {
+    /* best effort */
+  }
+}
+
+// --- Keeping the screen on while downloading -------------------------------------
+let wakeLock = null;
+async function holdScreen(on) {
+  try {
+    if (on && !wakeLock && document.visibilityState === "visible" && navigator.wakeLock) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => (wakeLock = null), { once: true });
+    } else if (!on && wakeLock) {
+      const lock = wakeLock;
+      wakeLock = null;
+      await lock.release();
+    }
+  } catch (_) {
+    wakeLock = null;
+  }
+}
+
+// --- The worker and the queue ----------------------------------------------------
+let worker = null;
+let active = null; // id being downloaded
+let stopReason = null; // "pause" | "delete" while a stop is on its way
+let retryTimer = null;
+let lastProgressSave = 0;
+let resolving = false;
+
+function getWorker() {
+  if (worker) return worker;
+  worker = new Worker(new URL("./downloadWorker.js", import.meta.url), { type: "module" });
+  worker.addEventListener("message", (event) => onWorkerMessage(event.data || {}));
+  worker.addEventListener("error", () => {
+    // The worker itself failed to start: report it on the current download.
+    const entry = getDownload(active);
+    active = null;
+    worker = null;
+    if (entry) {
+      Object.assign(entry, { status: "failed", error: "Downloads couldn't start on this device." });
+      changed();
+    }
+  });
+  return worker;
+}
+
+function streamRelayUrl(url) {
+  if (!pref("pb.streamRelay", true)) return "";
+  return relayed(url, pref("pb.streamRelayUrl", "") || DEFAULT_STREAM_RELAY);
+}
+
+function onWorkerMessage(message) {
+  const entry = getDownload(message.id);
+  if (message.type === "progress") {
+    if (!entry) return;
+    const grew = message.received > (entry.received || 0);
+    entry.received = message.received;
+    if (message.total) entry.total = message.total;
+    if (message.via) entry.via = message.via;
+    if (grew) entry.quietRetries = 0;
+    const now = Date.now();
+    const persist = now - lastProgressSave > SAVE_PROGRESS_MS;
+    if (persist) lastProgressSave = now;
+    changed({ persist });
+    return;
+  }
+  active = null;
+  const reason = stopReason;
+  stopReason = null;
+  if (entry) {
+    if (message.type === "done") {
+      Object.assign(entry, {
+        status: "done",
+        received: message.total,
+        total: message.total,
+        container: message.container || entry.container || "",
+        finishedAt: Date.now(),
+        error: "",
+        retryAt: 0
+      });
+      toast(`Downloaded: ${label(entry)}`);
+    } else if (message.type === "stopped") {
+      if (reason === "pause") entry.status = "paused";
+    } else if (message.type === "error") {
+      if (message.kind === "network" && (entry.quietRetries || 0) < MAX_QUIET_RETRIES) {
+        // Dropped connection or the app was in the background: try again
+        // shortly, from where it stopped.
+        entry.quietRetries = (entry.quietRetries || 0) + 1;
+        entry.status = "queued";
+        entry.retryAt = Date.now() + Math.min(60000, 4000 * entry.quietRetries);
+        entry.error = navigator.onLine === false ? "Waiting for internet…" : "Reconnecting…";
+      } else {
+        Object.assign(entry, { status: "failed", error: message.message, errorKind: message.kind });
+        if (message.kind === "link" || message.kind === "status" || message.kind === "notvideo") {
+          // A queued episode can try a different source next time.
+          if (entry.autoPicked) entry.url = "";
+        }
+      }
+    }
+    changed();
+  }
+  if (reason === "delete" && message.id) deleteFiles(message.id);
+  pump();
+}
+
+function label(entry) {
+  return entry.season != null && entry.season !== ""
+    ? `${entry.name} S${entry.season} E${entry.episode}`
+    : entry.name || "Video";
+}
+
+// Starts the next waiting download, if nothing is running.
+async function pump() {
+  clearTimeout(retryTimer);
+  if (active || resolving || !supported()) return;
+  const waiting = list
+    .filter((e) => e.status === "queued")
+    .sort((a, b) => (a.order || a.addedAt || 0) - (b.order || b.addedAt || 0));
+  if (!waiting.length) {
+    holdScreen(false);
+    return;
+  }
+  const now = Date.now();
+  const entry = waiting.find((e) => !(e.retryAt > now));
+  if (!entry) {
+    const soonest = Math.min(...waiting.map((e) => e.retryAt));
+    retryTimer = setTimeout(pump, Math.max(1000, soonest - now));
+    return;
+  }
+  if (!entry.url) {
+    // An episode queued with "and the next ones": choose its source now, so
+    // the link is fresh when the download begins.
+    resolving = true;
+    entry.error = "Finding a source…";
+    changed({ persist: false });
+    let result = null;
+    try {
+      result = await pickSource(entry);
+    } finally {
+      resolving = false;
+    }
+    if (getDownload(entry.id) && entry.status === "queued") {
+      if (result?.choice) {
+        const { choice } = result;
+        Object.assign(entry, {
+          url: choice.url,
+          streamTitle: choice.streamTitle,
+          addonName: choice.addonName,
+          bingeGroup: choice.bingeGroup || entry.bingeGroup || "",
+          expected: expectedBytes(choice.stream) || entry.expected || 0,
+          autoPicked: true,
+          error: ""
+        });
+      } else if (result?.offline && (entry.quietRetries || 0) < MAX_QUIET_RETRIES) {
+        entry.quietRetries = (entry.quietRetries || 0) + 1;
+        entry.retryAt = Date.now() + 15000;
+        entry.error = "Waiting for internet…";
+      } else {
+        Object.assign(entry, {
+          status: "failed",
+          error: "No source that can be downloaded was found for this episode."
+        });
+      }
+      changed();
+    }
+    if (!entry.url || entry.status !== "queued" || !getDownload(entry.id)) return pump();
+  }
+  start(entry);
+}
+
+function start(entry) {
+  active = entry.id;
+  Object.assign(entry, { status: "downloading", error: "", retryAt: 0 });
+  changed();
+  holdScreen(true);
+  askToKeep();
+  if (!entry.extrasSaved) saveExtras(entry);
+  getWorker().postMessage({
+    type: "start",
+    id: entry.id,
+    urls: [entry.url, streamRelayUrl(entry.url)].filter(Boolean)
+  });
+}
+
+// Source for an episode queued without one: the same release group as the
+// episode it was queued from, then the same add-on, then the first one.
+async function pickSource(entry) {
+  const groups = [];
+  await fetchStreams(entry.type, entry.videoId, (g) => groups.push(g)).catch(() => {});
+  const candidates = groups
+    .sort(
+      (a, b) =>
+        (a.addon.manifest?.name === entry.addonName ? 0 : 1) -
+        (b.addon.manifest?.name === entry.addonName ? 0 : 1)
+    )
+    .flatMap((g) => g.streams.map((stream) => ({ stream, addon: g.addon })))
+    .filter(
+      ({ stream }) =>
+        safeHttpUrl(stream.url) && !isActionStream(stream) && canDownloadUrl(stream.url)
+    );
+  const pick =
+    (entry.bingeGroup &&
+      candidates.find((c) => c.stream.behaviorHints?.bingeGroup === entry.bingeGroup)) ||
+    candidates[0];
+  // Every add-on failed to answer: most likely no internet right now.
+  const offline = !groups.length || groups.every((g) => g.error);
+  return { choice: pick ? choiceFor(pick) : null, offline };
+}
+
+// Subtitles in your languages, and the artwork, saved for offline.
+async function saveExtras(entry) {
+  entry.extrasSaved = true;
+  save();
+  saveArtwork(entry).catch(() => {});
+  try {
+    const wanted = [pref("subs.lang", ""), pref("subs.lang2", "")].filter(Boolean);
+    try {
+      const last = JSON.parse(localStorage.getItem(SUB_LANG_KEY) || "null")?.lang;
+      if (last) wanted.push(last);
+    } catch (_) {
+      /* ignore */
+    }
+    if (!wanted.length) wanted.push("eng");
+    const names = [...new Set(wanted.map(languageName))];
+    const all = await fetchSubtitles(entry.type, entry.videoId);
+    const saved = [];
+    for (const name of names) {
+      const matches = all.filter((s) => languageName(s.lang) === name && safeHttpUrl(s.url));
+      let kept = 0;
+      for (const sub of matches.slice(0, 4)) {
+        if (kept >= 2) break;
+        try {
+          const response = await fetch(safeHttpUrl(sub.url));
+          if (!response.ok) continue;
+          const text = await decodeSubtitleBytes(await response.arrayBuffer(), sub.lang);
+          if (!text || text.length < 50) continue;
+          saved.push({
+            id: `dl-${saved.length}`,
+            lang: sub.lang,
+            addonName: `${sub.addonName || "Subtitles"} (saved)`,
+            text
+          });
+          kept += 1;
+        } catch (_) {
+          /* try the next one */
+        }
+      }
+    }
+    if (saved.length) {
+      const cache = await caches.open(EXTRAS_CACHE);
+      await cache.put(
+        extrasKey(entry.id, "subtitles"),
+        new Response(JSON.stringify(saved), { headers: { "Content-Type": "application/json" } })
+      );
+      const current = getDownload(entry.id);
+      if (current) {
+        current.subtitles = saved.length;
+        changed();
+      }
+    }
+  } catch (_) {
+    /* subtitles are a bonus; the video still downloads */
+  }
+}
+
+async function saveArtwork(entry) {
+  const cache = await caches.open(ART_CACHE);
+  for (const url of [entry.poster, entry.background, entry.logo, entry.thumbnail]) {
+    const safe = safeHttpUrl(url);
+    if (!safe || (await cache.match(safe))) continue;
+    try {
+      // No-cors, the way an <img> loads it, so any image host works; the
+      // service worker hands it back to the page when there's no internet.
+      const response = await fetch(safe, { mode: "no-cors", credentials: "omit" });
+      await cache.put(safe, response);
+    } catch (_) {
+      /* skip this one */
+    }
+  }
+}
+
+async function deleteFiles(id) {
+  try {
+    const dir = await folder();
+    await dir.removeEntry(`${id}.video`);
+  } catch (_) {
+    /* already gone */
+  }
+  try {
+    const cache = await caches.open(EXTRAS_CACHE);
+    await cache.delete(extrasKey(id, "subtitles"));
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+async function dropUnusedArtwork(removed) {
+  try {
+    const inUse = new Set(
+      list.flatMap((e) => [e.poster, e.background, e.logo, e.thumbnail]).filter(Boolean)
+    );
+    const cache = await caches.open(ART_CACHE);
+    for (const url of [removed.poster, removed.background, removed.logo, removed.thumbnail]) {
+      if (url && !inUse.has(url)) await cache.delete(safeHttpUrl(url));
+    }
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+// --- Actions --------------------------------------------------------------------
+function entryFrom(context, choice = {}) {
+  return {
+    id: downloadId(context.videoId),
+    videoId: context.videoId,
+    metaId: context.metaId,
+    type: context.type || "movie",
+    name: context.name || "",
+    season: context.season ?? null,
+    episode: context.episode ?? null,
+    episodeTitle: context.episodeTitle || "",
+    year: context.year || "",
+    poster: context.poster || "",
+    background: context.background || "",
+    logo: context.logo || "",
+    thumbnail: context.thumbnail || "",
+    description: context.description || "",
+    runtime: context.runtime || "",
+    url: choice.url || "",
+    streamTitle: choice.streamTitle || "",
+    addonName: choice.addonName || context.addonName || "",
+    bingeGroup: choice.bingeGroup || context.bingeGroup || "",
+    expected: expectedBytes(choice.stream) || 0,
+    received: 0,
+    total: 0,
+    status: "queued",
+    addedAt: Date.now(),
+    order: Date.now() + list.length / 1000,
+    error: ""
+  };
+}
+
+export function queueDownload(context, choice) {
+  if (!supported()) {
+    toast("This browser can't save videos for offline.");
+    return null;
+  }
+  if (choice && !canDownloadUrl(choice.url)) {
+    toast("This source is a live stream playlist and can't be downloaded. Pick another.");
+    return null;
+  }
+  const existing = anyFor(context.videoId);
+  if (existing) {
+    if (existing.status === "failed" || existing.status === "paused") resumeDownload(existing.id);
+    return existing;
+  }
+  const entry = entryFrom(context, choice);
+  list.push(entry);
+  changed();
+  pump();
+  return entry;
+}
+
+export function pauseDownload(id) {
+  const entry = getDownload(id);
+  if (!entry) return;
+  if (active === id) {
+    stopReason = "pause";
+    worker?.postMessage({ type: "stop" });
+  } else {
+    entry.status = "paused";
+    changed();
+  }
+}
+
+export function resumeDownload(id) {
+  const entry = getDownload(id);
+  if (!entry || entry.status === "done" || active === id) return;
+  Object.assign(entry, { status: "queued", error: "", retryAt: 0, quietRetries: 0 });
+  changed();
+  pump();
+}
+
+export function removeDownload(id) {
+  const index = list.findIndex((e) => e.id === id);
+  if (index < 0) return;
+  const [removed] = list.splice(index, 1);
+  changed();
+  dropUnusedArtwork(removed);
+  if (active === id) {
+    stopReason = "delete";
+    worker?.postMessage({ type: "stop" }); // files go once the worker lets go
+  } else {
+    deleteFiles(id);
+  }
+}
+
+// Played in the app: the player looks for this on the playback object.
+export function offlinePlayback(entry) {
+  return {
+    type: entry.type,
+    metaId: entry.metaId,
+    videoId: entry.videoId,
+    name: entry.name,
+    poster: entry.poster,
+    background: entry.background,
+    logo: entry.logo,
+    year: entry.year,
+    description: entry.description,
+    season: entry.season,
+    episode: entry.episode,
+    episodeTitle: entry.episodeTitle,
+    thumbnail: entry.thumbnail,
+    runtime: entry.runtime,
+    url: entry.url,
+    streamTitle: entry.streamTitle,
+    addonName: entry.addonName,
+    bingeGroup: entry.bingeGroup,
+    offlineId: entry.id
+  };
+}
+
+// --- "Download" sheet ---------------------------------------------------------------
+// context: the title/episode (as for openStreams); choice: the stream picked.
+export async function openDownloadSheet(context, choice) {
+  if (!supported()) {
+    toast("This browser can't save videos for offline.");
+    return;
+  }
+  if (!canDownloadUrl(choice?.url)) {
+    toast("This source is a live stream playlist and can't be downloaded. Pick another.");
+    return;
+  }
+  const existing = anyFor(context.videoId);
+  if (existing?.status === "done") {
+    toast("Already downloaded. It's in Downloads.");
+    return;
+  }
+  const size = expectedBytes(choice.stream);
+  const info = await storageInfo();
+  const sizeLine = [
+    size ? `About ${formatBytes(size)}` : "",
+    info.quota ? `${formatBytes(info.free)} free for Nuvio` : ""
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const isEpisode = context.season != null && context.season !== "" && context.type === "series";
+  const confirm = (count) => {
+    sheet.close();
+    const first = queueDownload(context, choice);
+    if (!first) return;
+    if (count) queueFollowing(context, first, count);
+    toast("Downloading. Keep Nuvio open on screen until it's done.");
+  };
+  const option = (text, hint, onClick) =>
+    h(
+      "button.option",
+      { type: "button", onclick: onClick },
+      h("span.option-text", {}, h("span", {}, text), hint ? h("span.option-hint", {}, hint) : null),
+      icon("download", 20)
+    );
+  const options = isEpisode
+    ? [
+        option("Just this episode", "", () => confirm(0)),
+        option("This and the next 2", "Same source when there is one", () => confirm(2)),
+        option("This and the next 5", "Same source when there is one", () => confirm(5)),
+        option(`Rest of season ${context.season}`, "Same source when there is one", () =>
+          confirm("season")
+        )
+      ]
+    : [option("Download", "", () => confirm(0))];
+  const sheet = openSheet({
+    title: isEpisode
+      ? `Download S${context.season} E${context.episode}`
+      : `Download ${context.name || ""}`.trim(),
+    content: h(
+      "div.form",
+      {},
+      sizeLine ? h("p.form-hint", {}, sizeLine) : null,
+      h("div.option-list", {}, options),
+      h(
+        "p.form-hint",
+        {},
+        "Downloads run while Nuvio is open on screen, and carry on where they stopped if you leave."
+      )
+    )
+  });
+}
+
+async function queueFollowing(context, first, count) {
+  let meta = null;
+  try {
+    meta = await fetchMeta(context.type, context.metaId);
+  } catch (_) {
+    meta = null;
+  }
+  if (!meta) {
+    toast("Couldn't load the episode list. Only this episode was added.");
+    return;
+  }
+  const { seriesEpisodes, episodeContext, isReleased } = await import("./screens/detail.js");
+  const next = followingEpisodes(seriesEpisodes(meta), context.videoId, count, isReleased);
+  let order = first.order;
+  for (const video of next) {
+    if (anyFor(video.id)) continue;
+    const entry = entryFrom(
+      { ...episodeContext(meta, video), runtime: context.runtime },
+      { addonName: first.addonName, bingeGroup: first.bingeGroup }
+    );
+    order += 1;
+    entry.order = order;
+    list.push(entry);
+  }
+  changed();
+  pump();
+}
+
+// A small "Download" icon button for a stream card or the player.
+export function downloadIconButton(onClick, size = 20) {
+  return h(
+    "button.stream-more",
+    { type: "button", "aria-label": "Download", onclick: onClick },
+    icon("download", size)
+  );
+}
+
+// --- Start-up ---------------------------------------------------------------------
+function resumeAfterLaunch() {
+  let touched = false;
+  for (const entry of list) {
+    if (entry.status === "downloading") {
+      entry.status = "queued";
+      touched = true;
+    }
+  }
+  if (touched) save();
+}
+resumeAfterLaunch();
+if (supported()) {
+  setTimeout(pump, 2500);
+  window.addEventListener("online", () => {
+    for (const e of list) if (e.status === "queued") e.retryAt = 0;
+    pump();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (active) holdScreen(true);
+    for (const e of list) if (e.status === "queued") e.retryAt = 0;
+    pump();
+  });
+  window.addEventListener("pagehide", () => {
+    if (Date.now() - lastSaved > 1000) save();
+  });
+}
+
+// A line for the Downloads page and the Library: "3 downloading" etc.
+export function downloadsSummary() {
+  const running = list.filter((e) => e.status === "downloading" || e.status === "queued").length;
+  const done = list.filter((e) => e.status === "done").length;
+  return { running, done };
+}
+
+export function statusText(entry) {
+  const total = entry.total || entry.expected || 0;
+  const got = entry.received || 0;
+  switch (entry.status) {
+    case "done":
+      return `Ready to watch · ${formatBytes(entry.total || got)}`;
+    case "downloading":
+      return total
+        ? `${formatBytes(got)} of ${formatBytes(total)} · ${Math.floor((got / total) * 100)}%`
+        : `${formatBytes(got)} so far`;
+    case "queued":
+      return entry.error || (got ? `Waiting · ${formatBytes(got)} saved` : "Waiting");
+    case "paused":
+      return total ? `Paused · ${Math.floor((got / total) * 100)}%` : "Paused";
+    case "failed":
+      return entry.error || "Stopped";
+    default:
+      return "";
+  }
+}
+
+export function progressRatio(entry) {
+  if (entry.status === "done") return 1;
+  const total = entry.total || entry.expected || 0;
+  return total ? Math.min(1, (entry.received || 0) / total) : 0;
+}
+
+export { formatBytes };

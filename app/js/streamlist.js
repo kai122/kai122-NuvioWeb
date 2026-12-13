@@ -109,7 +109,10 @@ export function choiceFor({ stream, addon }) {
 // onPlay({ url, streamTitle, addonName, bingeGroup, stream });
 // onExternal(url, tryHere) where tryHere() plays it in the app anyway.
 // onUpdate(groups, done) runs after each add-on answers.
-export function createStreamList(context, { onPlay, onExternal, onUpdate, currentUrl = "" }) {
+export function createStreamList(
+  context,
+  { onPlay, onExternal, onUpdate, onDownload, currentUrl = "" }
+) {
   const chips = h("div.stream-chips");
   const list = h("div.stream-list");
   const status = h("div.stream-status");
@@ -219,6 +222,17 @@ export function createStreamList(context, { onPlay, onExternal, onUpdate, curren
               : null
         )
       ),
+      playUrl && !isAction && onDownload && !/m3u8|\/hls\//i.test(playUrl)
+        ? h(
+            "button.stream-more.stream-download",
+            {
+              type: "button",
+              "aria-label": "Download to watch offline",
+              onclick: () => onDownload(choiceFor({ stream, addon }))
+            },
+            icon("download", 20)
+          )
+        : null,
       playUrl && !isAction
         ? h(
             "button.stream-more",

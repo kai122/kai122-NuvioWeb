@@ -6,6 +6,7 @@ import { createTabBar, setActiveTab, refreshTabAvatar } from "./tabbar.js";
 import { renderHome } from "./screens/home.js";
 import { renderDiscover } from "./screens/discover.js";
 import { renderLibrary } from "./screens/library.js";
+import { renderDownloads } from "./screens/downloads.js";
 import { renderSettings } from "./settings/screen.js";
 import { renderStreams } from "./screens/streams.js";
 import { renderDetail } from "./screens/detail.js";
@@ -21,7 +22,7 @@ import { account, downloadAccount } from "./services/nuvioAccount.js";
 import { setupAppMode } from "./install.js";
 import { syncPushShows } from "./services/push.js";
 
-const TAB_ROUTES = new Set(["home", "search", "library", "profile"]);
+const TAB_ROUTES = new Set(["home", "search", "library", "downloads", "profile"]);
 const view = h("main.view");
 document.body.append(view);
 createTabBar();
@@ -56,6 +57,8 @@ function build(route) {
       return renderDiscover(route.params);
     case "library":
       return renderLibrary();
+    case "downloads":
+      return renderDownloads();
     case "profile":
       return renderSettings(route.params);
     case "addons":
