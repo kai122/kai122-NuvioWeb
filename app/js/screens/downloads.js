@@ -155,7 +155,7 @@ export function renderDownloads() {
         ? h(
             "p.downloads-note",
             {},
-            "Keep Nuvio open on screen while it downloads. If you leave the app, it carries on from where it stopped when you come back."
+            "Downloads keep going while you use the rest of Nuvio. If you switch to another app or lock the iPad, they pause and carry on from where they stopped when you come back."
           )
         : null,
       items.length && !info.persisted

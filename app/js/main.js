@@ -7,7 +7,7 @@ import { renderHome } from "./screens/home.js";
 import { renderDiscover } from "./screens/discover.js";
 import { renderLibrary } from "./screens/library.js";
 import { renderDownloads } from "./screens/downloads.js";
-import { downloadsSummary } from "./downloads.js";
+import { downloadsSummary, mountDownloadChip } from "./downloads.js";
 import { renderSettings } from "./settings/screen.js";
 import { renderStreams } from "./screens/streams.js";
 import { renderDetail } from "./screens/detail.js";
@@ -298,4 +298,8 @@ function keepUpToDate() {
 
 setupAppMode();
 keepUpToDate();
+mountDownloadChip({
+  hiddenOn: () => ["play", "downloads"].includes(parseRoute().name),
+  open: () => navigate("downloads")
+});
 boot();
