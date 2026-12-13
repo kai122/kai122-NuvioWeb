@@ -120,26 +120,6 @@ export function checkSummaryInput(body) {
   };
 }
 
-const PICKS_SCHEMA = {
-  type: "object",
-  properties: {
-    picks: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          title: { type: "string" },
-          year: { type: "string" },
-          type: { type: "string", enum: ["tv", "movie"] },
-          why: { type: "string" }
-        },
-        required: ["title", "type", "why"]
-      }
-    }
-  },
-  required: ["picks"]
-};
-
 export function picksMessages({ likes, avoid, want }) {
   const liked = likes
     .map((x) => `- ${x.t}${x.y ? ` (${x.y})` : ""}, ${x.k === "tv" ? "TV show" : "film"}`)
@@ -159,7 +139,7 @@ export function picksMessages({ likes, avoid, want }) {
     },
     {
       role: "user",
-      content: `Titles I've been watching, most-watched first:\n${liked}\n\nAlready seen or saved, don't suggest these:\n${skip}\n\nSuggest 12 real, released titles I haven't seen that match my taste (${kind}). Mix well-known and lesser-known ones. For each give the exact title, the year it started, type "tv" or "movie", and "why": under 12 words naming what it shares with what I watch.`
+      content: `Titles I've been watching, most-watched first:\n${liked}\n\nAlready seen or saved, don't suggest these:\n${skip}\n\nSuggest 12 real, released titles I haven't seen that match my taste (${kind}). Mix well-known and lesser-known ones. For each give the exact title, the year it started, type "tv" or "movie", and "why": under 12 words naming what it shares with what I watch.\n\nReply with only this JSON and nothing else:\n{"picks":[{"title":"...","year":"2019","type":"tv","why":"..."}]}`
     }
   ];
 }
@@ -280,8 +260,7 @@ export default {
       if (url.pathname === "/picks") {
         const answer = await runModel(env, picksMessages(input), {
           max_tokens: 900,
-          temperature: 0.7,
-          response_format: { type: "json_schema", json_schema: PICKS_SCHEMA }
+          temperature: 0.7
         });
         const picks = parsePicks(answer);
         // When nothing could be read, say what came back (the model's own
