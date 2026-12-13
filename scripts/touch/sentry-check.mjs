@@ -10,8 +10,12 @@ globalThis.window = globalThis;
 globalThis.location = new URL("https://kai122.github.io/kai122-NuvioWeb/app/?sentry-test");
 globalThis.document = {
   visibilityState: "visible",
+  readyState: "complete",
   addEventListener() {},
-  removeEventListener() {}
+  removeEventListener() {},
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  getElementsByTagName: () => []
 };
 globalThis.addEventListener = () => {};
 globalThis.removeEventListener = () => {};
@@ -34,4 +38,5 @@ const Sentry = await import(app("vendor/sentry.min.mjs"));
 await Sentry.flush(10000);
 
 console.log(`Sentry answered: ${statuses.join(", ") || "nothing was sent"}`);
-if (!statuses.length || statuses.some((s) => s !== 200)) process.exit(1);
+// The session, the test error and the test log each go as their own envelope.
+if (statuses.length < 3 || statuses.some((s) => s !== 200)) process.exit(1);
