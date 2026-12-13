@@ -293,6 +293,7 @@ export function renderPlayer() {
   let subtitles = [];
   let cues = [];
   let activeSubtitle = null;
+  let subtitleChosen = false; // picked (or turned off) once: leave it be
   let nativeTrack = null;
   // Subtitle style lives in Settings > Media > Playback > Subtitles. The
   // in-player panel edits the same settings.
@@ -893,6 +894,7 @@ export function renderPlayer() {
   }
 
   async function selectSubtitle(entry) {
+    subtitleChosen = true;
     if (nativeTrack) nativeTrack.mode = "disabled";
     nativeTrack = null;
     cues = [];
@@ -959,7 +961,7 @@ export function renderPlayer() {
       lang: sub.lang || "und",
       label: languageName(sub.lang),
       source: sub.addonName,
-      forced: isForced(sub.id) || isForced(sub.label),
+      forced: !!sub.forced || isForced(sub.id) || isForced(sub.label),
       url: sub.url,
       text: sub.text
     }));
@@ -1167,14 +1169,22 @@ export function renderPlayer() {
 
   async function loadSubtitles() {
     // A download brings its own saved subtitles; add-on ones are added when
-    // there's internet.
+    // there's internet. The saved ones are ready straight away, so with no internet they show
+    // without waiting for the add-ons to fail.
     const saved = playback.offlineId ? await downloadedSubtitles(playback.offlineId) : [];
+    subtitles = saved;
+    if (saved.length) pickStartSubtitle();
     try {
       subtitles = [...saved, ...(await fetchSubtitles(playback.type, playback.videoId))];
     } catch (_) {
       subtitles = saved;
     }
-    if (activeSubtitle) return;
+    pickStartSubtitle();
+  }
+
+  // Turns on subtitles in your language, if any and none are on yet.
+  function pickStartSubtitle() {
+    if (activeSubtitle || subtitleChosen) return;
     const entries = subtitleEntries();
     const wanted = preferredLanguages();
     if (!wanted.length) {

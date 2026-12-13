@@ -1,4 +1,5 @@
-// Smart library and viewing stats, on this device.
+// Smart library and viewing stats (watch time is added up on each device
+// and shared between a Nuvio account's devices by services/companionSync.js).
 // - Auto-add: a show goes into the Library once enough of its episodes are
 //   watched (Settings > Media > Library & Stats). Shows taken out of the
 //   Library by hand are left out.
@@ -8,7 +9,7 @@ import { store } from "./store.js";
 import { pref } from "./prefs.js";
 import { toast } from "./sheet.js";
 import { fetchMeta } from "./addons.js";
-import { autoLibraryCandidates, addWatchTime, emptyLog } from "./smartCore.js";
+import { autoLibraryCandidates, addWatchTime, emptyLog, mergeLogs } from "./smartCore.js";
 
 const DAY_MS = 86400000;
 const SINCE_KEY = "nuvioTouch.autoLibrarySince";
@@ -95,8 +96,18 @@ export function runAutoLibrary(hint = null) {
 }
 
 // --- Watch time --------------------------------------------------------------
-export function watchLog(profileId = store.activeProfileId) {
+// This device's own log (what the tracker adds to).
+function ownWatchLog(profileId) {
   return store.readForProfile(profileId, "watchLog", null) || emptyLog();
+}
+
+// Watch time from this device and, for a Nuvio account profile, the other
+// devices signed in to it (kept in "watchLogOthers" by companionSync.js).
+export function watchLog(profileId = store.activeProfileId) {
+  const others = store.readForProfile(profileId, "watchLogOthers", null);
+  const list = others && typeof others === "object" ? Object.values(others) : [];
+  const own = ownWatchLog(profileId);
+  return list.length ? mergeLogs([own, ...list]) : own;
 }
 
 export function statsEnabled() {
@@ -121,13 +132,14 @@ export function createWatchTracker(getInfo) {
       pending = 0;
       return;
     }
-    const log = addWatchTime(watchLog(profileId), {
+    const log = addWatchTime(ownWatchLog(profileId), {
       metaId: info.metaId,
       at: Date.now(),
       seconds: pending,
       title: info
     });
     store.saveForProfile(profileId, "watchLog", log);
+    store.announceLocal("watchLog", profileId);
     pending = 0;
     lastFlush = Date.now();
   }

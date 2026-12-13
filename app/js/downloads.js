@@ -7,7 +7,10 @@
 //   System), written by downloadWorker.js, as it came from the source. MKVs
 //   are repackaged for Safari when they play, the same way as streaming;
 // - the list of downloads: localStorage;
-// - subtitles for your languages: saved next to it when the download starts;
+// - subtitles: the ones in your languages from your subtitle add-ons, saved
+//   when the download starts (and tried again later if none could be
+//   saved), plus the text subtitles built into an MKV, read out of the file
+//   once it has finished (subsWorker.js);
 // - posters and backgrounds: the service worker keeps a copy for offline.
 //
 // Downloads run in the background of the app: they keep going on any page of
@@ -115,6 +118,37 @@ export async function downloadedSubtitles(id) {
   } catch (_) {
     return [];
   }
+}
+
+// Saved subtitles are written by two jobs (add-on ones when the download
+// starts, built-in ones when it ends): one change at a time per download.
+const subtitleWrites = new Map();
+function updateSavedSubtitles(id, change) {
+  const before = subtitleWrites.get(id) || Promise.resolve();
+  const run = before.then(async () => {
+    const cache = await caches.open(EXTRAS_CACHE);
+    const next = change(await downloadedSubtitles(id));
+    await cache.put(
+      extrasKey(id, "subtitles"),
+      new Response(JSON.stringify(next), { headers: { "Content-Type": "application/json" } })
+    );
+    return next;
+  });
+  const settled = run.catch(() => {});
+  subtitleWrites.set(id, settled);
+  settled.then(() => {
+    if (subtitleWrites.get(id) === settled) subtitleWrites.delete(id);
+  });
+  return run;
+}
+
+// Records which subtitle languages a download has, for the Downloads page.
+function noteSubtitles(id, saved) {
+  const current = getDownload(id);
+  if (!current) return;
+  current.subtitles = saved.length;
+  current.subtitleLangs = [...new Set(saved.map((s) => languageName(s.lang)))].slice(0, 6);
+  changed();
 }
 
 export async function storageInfo() {
@@ -226,6 +260,8 @@ function onWorkerMessage(message) {
         retryAt: 0
       });
       toast(`Downloaded: ${label(entry)}`);
+      readBuiltInSubtitles(entry);
+      if (!entry.subtitles && navigator.onLine !== false) saveAddonSubtitles(entry);
     } else if (message.type === "stopped") {
       if (reason === "pause") entry.status = "paused";
     } else if (message.type === "error") {
@@ -378,23 +414,36 @@ async function pickSource(entry) {
 }
 
 // Subtitles in your languages, and the artwork, saved for offline.
-async function saveExtras(entry) {
+function saveExtras(entry) {
   entry.extrasSaved = true;
   save();
   saveArtwork(entry).catch(() => {});
+  saveAddonSubtitles(entry);
+}
+
+function wantedLanguages() {
+  const wanted = [pref("subs.lang", ""), pref("subs.lang2", "")].filter(Boolean);
   try {
-    const wanted = [pref("subs.lang", ""), pref("subs.lang2", "")].filter(Boolean);
-    try {
-      const last = JSON.parse(localStorage.getItem(SUB_LANG_KEY) || "null")?.lang;
-      if (last) wanted.push(last);
-    } catch (_) {
-      /* ignore */
-    }
-    if (!wanted.length) wanted.push("eng");
-    const names = [...new Set(wanted.map(languageName))];
+    const last = JSON.parse(localStorage.getItem(SUB_LANG_KEY) || "null")?.lang;
+    if (last) wanted.push(last);
+  } catch (_) {
+    /* ignore */
+  }
+  if (!wanted.length) wanted.push("eng");
+  return [...new Set(wanted.map(languageName))];
+}
+
+// Subtitles from your subtitle add-ons, in your languages (two per language).
+// Returns how many were saved.
+const addonSubsRunning = new Set();
+async function saveAddonSubtitles(entry) {
+  if (addonSubsRunning.has(entry.id)) return 0;
+  addonSubsRunning.add(entry.id);
+  entry.addonSubsAt = Date.now();
+  try {
     const all = await fetchSubtitles(entry.type, entry.videoId);
-    const saved = [];
-    for (const name of names) {
+    const fetched = [];
+    for (const name of wantedLanguages()) {
       const matches = all.filter((s) => languageName(s.lang) === name && safeHttpUrl(s.url));
       let kept = 0;
       for (const sub of matches.slice(0, 4)) {
@@ -404,8 +453,8 @@ async function saveExtras(entry) {
           if (!response.ok) continue;
           const text = await decodeSubtitleBytes(await response.arrayBuffer(), sub.lang);
           if (!text || text.length < 50) continue;
-          saved.push({
-            id: `dl-${saved.length}`,
+          fetched.push({
+            id: `dl-${fetched.length}`,
             lang: sub.lang,
             addonName: `${sub.addonName || "Subtitles"} (saved)`,
             text
@@ -416,21 +465,106 @@ async function saveExtras(entry) {
         }
       }
     }
-    if (saved.length) {
-      const cache = await caches.open(EXTRAS_CACHE);
-      await cache.put(
-        extrasKey(entry.id, "subtitles"),
-        new Response(JSON.stringify(saved), { headers: { "Content-Type": "application/json" } })
-      );
-      const current = getDownload(entry.id);
-      if (current) {
-        current.subtitles = saved.length;
-        changed();
-      }
-    }
+    if (!fetched.length) return 0;
+    const saved = await updateSavedSubtitles(entry.id, (old) => [
+      ...old.filter((s) => !String(s.id).startsWith("dl-")),
+      ...fetched
+    ]);
+    noteSubtitles(entry.id, saved);
+    return fetched.length;
   } catch (_) {
-    /* subtitles are a bonus; the video still downloads */
+    return 0; /* subtitles are a bonus; the video still downloads */
+  } finally {
+    addonSubsRunning.delete(entry.id);
   }
+}
+
+// --- Subtitles built into the file -------------------------------------------------
+let subsWorker = null;
+const builtInWaiting = new Set();
+function getSubsWorker() {
+  if (subsWorker) return subsWorker;
+  subsWorker = new Worker(new URL("./subsWorker.js", import.meta.url), { type: "module" });
+  subsWorker.addEventListener("message", (event) => onBuiltInSubtitles(event.data || {}));
+  subsWorker.addEventListener("error", () => {
+    // Couldn't start here: mark what was waiting as looked at, so it isn't
+    // retried on every launch.
+    for (const id of builtInWaiting) {
+      const entry = getDownload(id);
+      if (entry) entry.builtInSubs = 0;
+    }
+    builtInWaiting.clear();
+    subsWorker = null;
+    changed();
+  });
+  return subsWorker;
+}
+
+function readBuiltInSubtitles(entry) {
+  if (!entry || entry.status !== "done" || builtInWaiting.has(entry.id)) return;
+  if (entry.container && entry.container !== "mkv") return;
+  builtInWaiting.add(entry.id);
+  getSubsWorker().postMessage({ type: "extract", id: entry.id });
+}
+
+async function onBuiltInSubtitles(message) {
+  builtInWaiting.delete(message.id);
+  const entry = getDownload(message.id);
+  if (!entry) return;
+  if (message.type === "subs-error") {
+    entry.builtInSubs = 0;
+    changed();
+    return;
+  }
+  const tracks = Array.isArray(message.tracks) ? message.tracks : [];
+  entry.builtInSubs = tracks.length;
+  entry.pictureSubs = Number(message.skipped) || 0;
+  if (!tracks.length) {
+    changed();
+    return;
+  }
+  try {
+    const saved = await updateSavedSubtitles(entry.id, (old) => [
+      ...old.filter((s) => !String(s.id).startsWith("emb-")),
+      ...tracks.map((t, i) => ({
+        id: `emb-${i}`,
+        lang: t.lang || "und",
+        addonName: t.name ? `Built-in · ${t.name}` : "Built-in",
+        forced: !!t.forced,
+        text: t.text
+      }))
+    ]);
+    noteSubtitles(entry.id, saved);
+  } catch (_) {
+    changed();
+  }
+}
+
+// Downloads that finished before these were saved (or when no add-on
+// subtitles could be found) get them now, a few at a time.
+const ADDON_SUBS_RETRY_MS = 6 * 60 * 60 * 1000;
+function catchUpSubtitles() {
+  const done = list.filter((e) => e.status === "done");
+  for (const entry of done) if (entry.builtInSubs === undefined) readBuiltInSubtitles(entry);
+  if (navigator.onLine === false) return;
+  const now = Date.now();
+  done
+    .filter((e) => !e.subtitles && !(now - (e.addonSubsAt || 0) < ADDON_SUBS_RETRY_MS))
+    .slice(0, 3)
+    .forEach((e) => saveAddonSubtitles(e));
+}
+
+// "Get subtitles again" on the Downloads page: add-on ones (online) and
+// built-in ones. Resolves to the number of subtitles saved.
+export async function refreshDownloadSubtitles(id) {
+  const entry = getDownload(id);
+  if (!entry || entry.status !== "done") return 0;
+  if (entry.builtInSubs === undefined || entry.builtInSubs === 0) {
+    entry.builtInSubs = undefined;
+    readBuiltInSubtitles(entry);
+  }
+  await saveAddonSubtitles(entry);
+  return (await downloadedSubtitles(id)).length;
 }
 
 async function saveArtwork(entry) {
@@ -715,6 +849,7 @@ function resumeAfterLaunch() {
 resumeAfterLaunch();
 if (supported()) {
   setTimeout(pump, 2500);
+  setTimeout(catchUpSubtitles, 6000);
   window.addEventListener("online", () => {
     for (const e of list) if (e.status === "queued") e.retryAt = 0;
     pump();

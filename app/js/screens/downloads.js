@@ -2,7 +2,7 @@
 // internet. Works offline (the app itself is kept by the service worker).
 import { h, icon, img, fill } from "../dom.js";
 import { pageHeader, emptyState } from "../components.js";
-import { openSheet } from "../sheet.js";
+import { openSheet, toast } from "../sheet.js";
 import { startPlayback } from "./streams.js";
 import { isStandalone } from "../install.js";
 import {
@@ -16,8 +16,62 @@ import {
   offlinePlayback,
   statusText,
   progressRatio,
-  formatBytes
+  formatBytes,
+  refreshDownloadSubtitles
 } from "../downloads.js";
+
+// "Subtitles: English, French" under a finished download.
+function subtitleLine(entry) {
+  if (entry.status !== "done") return null;
+  const langs = entry.subtitleLangs || [];
+  if (langs.length) return `Subtitles: ${langs.join(", ")}`;
+  if (entry.builtInSubs === undefined && !entry.addonSubsAt) return null;
+  return "No subtitles saved";
+}
+
+function openSubtitlesSheet(entry) {
+  const langs = entry.subtitleLangs || [];
+  const getAgain = h(
+    "button.play-button",
+    {
+      type: "button",
+      onclick: async () => {
+        if (navigator.onLine === false) {
+          toast("Connect to the internet to look for more subtitles.");
+          return;
+        }
+        getAgain.disabled = true;
+        getAgain.textContent = "Looking…";
+        const count = await refreshDownloadSubtitles(entry.id);
+        sheet.close();
+        toast(count ? "Subtitles saved for offline." : "No subtitles found in your languages.");
+      }
+    },
+    "Look for subtitles again"
+  );
+  const sheet = openSheet({
+    title: "Subtitles for offline",
+    content: h(
+      "div.form",
+      {},
+      h(
+        "p.form-hint",
+        {},
+        langs.length
+          ? `Saved with this download: ${langs.join(", ")}. They work with no internet; pick them from the subtitles button in the player.`
+          : "None saved yet. Nuvio saves subtitles in your languages (Settings, Subtitles) and the ones built into the video file."
+      ),
+      entry.pictureSubs
+        ? h(
+            "p.form-hint",
+            {},
+            "This file also has picture subtitles, which can't be shown in the app."
+          )
+        : null,
+      h("div.form-actions", {}, getAgain)
+    )
+  });
+}
 
 function confirmDelete(entry) {
   const sheet = openSheet({
@@ -96,6 +150,9 @@ function row(entry) {
           ? h("div.download-sub", {}, String(entry.year))
           : null,
       h("div.download-status", {}, statusText(entry)),
+      subtitleLine(entry)
+        ? h("div.download-status.is-subs", {}, icon("cc", 14), subtitleLine(entry))
+        : null,
       done
         ? null
         : h(
@@ -108,6 +165,7 @@ function row(entry) {
       "div.download-actions",
       {},
       done ? actionButton("play", "Play", play, ".is-primary") : null,
+      done ? actionButton("cc", "Subtitles", () => openSubtitlesSheet(entry)) : null,
       running ? actionButton("pause", "Pause", () => pauseDownload(entry.id)) : null,
       entry.status === "paused" || entry.status === "failed"
         ? actionButton("refresh", "Resume", () => resumeDownload(entry.id))

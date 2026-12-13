@@ -1,0 +1,18 @@
+# Deploys sync-worker.js as the "nuvio-sync" Worker (Stats, hidden Continue
+# Watching cards and seen episodes shared between devices on one Nuvio account).
+# Used by .github/workflows/deploy-sync.yml with the CLOUDFLARE_API_TOKEN secret.
+name = "nuvio-sync"
+main = "sync-worker.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+# Stored in the existing "nuvio-relay-log" namespace, under keys starting
+# with "sync:", one per Nuvio account and profile.
+kv_namespaces = [
+  { binding = "STORE", id = "6877d5f8c90f4ee4b82fbb741e6603fd" }
+]
+
+[vars]
+NUVIO_BASE = "https://api.nuvio.tv"
+# Nuvio's public client key (the same one the app ships with). Not a secret.
+NUVIO_KEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"

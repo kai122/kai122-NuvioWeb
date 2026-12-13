@@ -56,6 +56,24 @@ export function createTabBar() {
   return bar;
 }
 
+// A small count on a tab (the Library's new episodes); 0 hides it.
+export function setTabBadge(id, count) {
+  const tab = bar?.querySelector(`.tab[data-tab="${id}"]`);
+  if (!tab) return;
+  let badge = tab.querySelector(".tab-badge");
+  if (!count) {
+    badge?.remove();
+    tab.removeAttribute("aria-description");
+    return;
+  }
+  if (!badge) {
+    badge = h("span.tab-badge", { "aria-hidden": "true" });
+    tab.append(badge);
+  }
+  badge.textContent = count > 9 ? "9+" : String(count);
+  tab.setAttribute("aria-description", `${count} new episode${count === 1 ? "" : "s"}`);
+}
+
 export function refreshTabAvatar() {
   const slot = bar?.querySelector(".tab-avatar");
   if (!slot) return;

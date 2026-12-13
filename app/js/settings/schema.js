@@ -1032,12 +1032,19 @@ export const PAGES = {
           { v: 5, l: "5 episodes" }
         ]
       },
+      {
+        t: "toggle",
+        pref: "lib.newBadges",
+        title: "New episode badges",
+        sub: "Marks saved shows that have a new episode out in the last two weeks, on the Library tab and the show's poster. Opening the show clears it.",
+        def: true
+      },
       { t: "section", title: "STATS" },
       {
         t: "toggle",
         pref: "stats.on",
         title: "Count my watch time",
-        sub: "Adds up minutes watched on this device for the Stats page in your Library. Stays on this device.",
+        sub: "Adds up minutes watched for the Stats page in your Library. With a Nuvio account profile, it's shared with your other signed-in devices through your own Cloudflare sync worker.",
         def: true
       },
       { t: "section", title: "AI" },

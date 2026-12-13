@@ -8,6 +8,11 @@ import { openStreams } from "./streams.js";
 import { enrichMeta, seasonDetails, imdbIdFor } from "../services/tmdb.js";
 import { fetchRatings } from "../services/mdblist.js";
 import { takePosterTransition } from "../components.js";
+import { newEpisodeOf, markShowSeen } from "../episodeNews.js";
+
+// The episode that had a "New" badge when this show was opened (shown on its
+// card here; opening the show clears the badge everywhere else).
+let freshEpisodeId = "";
 
 const TMDB_WAIT_MS = 4000;
 const TRAILER_DELAY_MS = 2500;
@@ -174,7 +179,8 @@ function episodeCard(meta, video, tmdbExtra) {
         {},
         `S${video.season} E${video.episode}`,
         watched ? h("span.episode-watched", {}, " ✓") : null,
-        upcoming ? h("span.episode-soon", {}, " · Upcoming") : null
+        upcoming ? h("span.episode-soon", {}, " · Upcoming") : null,
+        !watched && video.id === freshEpisodeId ? h("span.episode-new", {}, "New") : null
       ),
       h("span.episode-title", {}, title),
       overview ? h("span.episode-desc", {}, overview) : null,
@@ -688,6 +694,10 @@ function withTimeout(promise, ms, fallback) {
 
 export function renderDetail([type, rawId]) {
   const id = String(rawId || "");
+  if (type === "series") {
+    freshEpisodeId = newEpisodeOf(id)?.id || "";
+    markShowSeen(id);
+  }
   const background = pref("meta.background", "cinematic");
   const backdrop = h("div.detail-backdrop");
   const topbar = h(

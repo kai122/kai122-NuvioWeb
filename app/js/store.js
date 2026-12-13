@@ -203,6 +203,17 @@ export const store = {
   saveForProfile(profileId, key, value) {
     write(`${key}.${profileId}`, value);
   },
+  // Tells the companion sync (companionSync.js) that data it shares between
+  // devices changed: watch time, hidden Continue Watching cards, shows taken
+  // out of the Library, seen new episodes.
+  announceLocal(kind, profileId = this.activeProfileId) {
+    if (!profileId) return;
+    try {
+      window.dispatchEvent(new CustomEvent("nuvio:local", { detail: { kind, profileId } }));
+    } catch (_) {
+      /* ignore */
+    }
+  },
   watchedInfo(profileId = this.activeProfileId) {
     return read(`watchedInfo.${profileId}`, {});
   },
@@ -255,6 +266,7 @@ export const store = {
     const list = this.autoLibrarySkip().filter((x) => x !== id);
     list.unshift(id);
     write(`autoLibrarySkip.${this.activeProfileId}`, list.slice(0, 500));
+    this.announceLocal("autoLibrarySkip");
   },
   // Adds a title to the Library (auto-add). Returns false if it was there.
   addToLibrary(item, extra = {}) {
@@ -299,6 +311,7 @@ export const store = {
     const keys = Object.keys(hidden).sort((a, b) => hidden[b] - hidden[a]);
     for (const k of keys.slice(300)) delete hidden[k];
     write(`cwHidden.${this.activeProfileId}`, hidden);
+    this.announceLocal("cwHidden");
   },
 
   progressMap() {

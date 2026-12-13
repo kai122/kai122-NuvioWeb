@@ -3,6 +3,8 @@ import { store } from "../store.js";
 import { posterCard, pageHeader, emptyState } from "../components.js";
 import { openSheet, optionList } from "../sheet.js";
 import { navigate } from "../router.js";
+import { newEpisodeList } from "../episodeNews.js";
+import { episodeLabel } from "../newsCore.js";
 
 const SORTS = [
   { value: "added", label: "Recently added" },
@@ -55,8 +57,11 @@ export function renderLibrary() {
   function draw() {
     const all = store.library();
     const watched = store.watchedSet();
+    const fresh = new Map(newEpisodeList().map(({ show, latest }) => [show.id, latest]));
+    if (view.filter === "new" && !fresh.size) view.filter = "all";
     const tabs = [
       ["all", "All"],
+      ...(fresh.size ? [["new", `New (${fresh.size})`]] : []),
       ["movie", "Movies"],
       ["series", "Series"],
       ["watched", "Watched"]
@@ -101,6 +106,7 @@ export function renderLibrary() {
     };
     let items = all.filter((item) => {
       if (view.filter === "watched") return watched.has(item.id);
+      if (view.filter === "new") return fresh.has(item.id);
       if (view.filter === "movie" || view.filter === "series") return item.type === view.filter;
       return true;
     });
@@ -114,7 +120,11 @@ export function renderLibrary() {
         ? h(
             "div.poster-grid",
             {},
-            items.map((item) => posterCard(item))
+            items.map((item) =>
+              posterCard(item, {
+                badge: fresh.has(item.id) ? `New · ${episodeLabel(fresh.get(item.id))}` : ""
+              })
+            )
           )
         : all.length
           ? emptyState("Nothing here", "No saved titles match this filter.")
@@ -125,5 +135,14 @@ export function renderLibrary() {
     );
   }
 
-  return { el: root, onShow: draw };
+  // Badges found while this page is open.
+  const onNews = () => draw();
+  window.addEventListener("nuvio:news", onNews);
+  return {
+    el: root,
+    onShow: draw,
+    destroy() {
+      window.removeEventListener("nuvio:news", onNews);
+    }
+  };
 }
