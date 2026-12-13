@@ -44,10 +44,18 @@ jobs:
         with:
           node-version: 22
 
-      - name: Deploy
+      - name: Diagnose (temporary)
         if: steps.token.outputs.ok == 'true'
         working-directory: relay
-        run: npx --yes wrangler@4 deploy
+        run: |
+          npx --yes wrangler@4 whoami || true
+          for acc in $(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts" | jq -r '.result[].id'); do
+            echo "account $acc"
+            curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$acc/workers/subdomain" | jq -c '{success, errors, result}'
+            curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$acc/workers/scripts" | jq -c '{success, errors, names: [.result[]?.id]}'
+            curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$acc/workers/scripts/nuvio-relay/subdomain" | jq -c '{success, errors, result}'
+          done
+          exit 1
 
       - name: Check the live relay
         id: check
