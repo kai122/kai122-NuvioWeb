@@ -7,6 +7,7 @@ import { renderHome } from "./screens/home.js";
 import { renderDiscover } from "./screens/discover.js";
 import { renderLibrary } from "./screens/library.js";
 import { renderDownloads } from "./screens/downloads.js";
+import { downloadsSummary } from "./downloads.js";
 import { renderSettings } from "./settings/screen.js";
 import { renderStreams } from "./screens/streams.js";
 import { renderDetail } from "./screens/detail.js";
@@ -263,5 +264,38 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
   if (/^#\/[\w/.%-]*$/.test(hash)) location.hash = hash;
 });
 
+// New versions: check whenever the app comes back to the front, and once a new
+// version has taken over, reload into it. Not mid-film or mid-download: then
+// it waits until the player is closed and nothing is downloading.
+function keepUpToDate() {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  let hadVersion = !!sw.controller;
+  let waiting = false;
+  const safe = () => parseRoute().name !== "play" && !downloadsSummary().running;
+  const reloadWhenSafe = () => {
+    if (!waiting) return;
+    if (safe()) location.reload();
+  };
+  sw.addEventListener("controllerchange", () => {
+    if (!hadVersion) {
+      hadVersion = true; // first install, nothing old to replace
+      return;
+    }
+    waiting = true;
+    reloadWhenSafe();
+  });
+  window.addEventListener("hashchange", () => setTimeout(reloadWhenSafe, 300));
+  window.addEventListener("nuvio:downloads", reloadWhenSafe);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    sw.getRegistration()
+      .then((reg) => reg?.update())
+      .catch(() => {});
+    reloadWhenSafe();
+  });
+}
+
 setupAppMode();
+keepUpToDate();
 boot();

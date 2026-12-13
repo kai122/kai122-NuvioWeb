@@ -27,7 +27,8 @@ import {
   nextDownloaded,
   followingEpisodes,
   sortDownloads,
-  canSaveOffline
+  canSaveOffline,
+  offlineSaveProblem
 } from "./downloadsCore.js";
 
 const LIST_KEY = "nuvioTouch.downloads";
@@ -41,6 +42,8 @@ const MAX_QUIET_RETRIES = 6;
 // so they can't be checked from here: the worker reports it if they're missing.
 const supported = () => canSaveOffline(globalThis);
 export const downloadsSupported = supported;
+export const downloadsProblem = () => offlineSaveProblem(globalThis);
+const cantSave = (why) => `Can't download on this device: ${why}.`;
 
 // --- The list -------------------------------------------------------------------
 let list = load();
@@ -482,7 +485,7 @@ function entryFrom(context, choice = {}) {
 
 export function queueDownload(context, choice) {
   if (!supported()) {
-    toast("This browser can't save videos for offline.");
+    toast(cantSave(downloadsProblem()));
     return null;
   }
   if (choice && !canDownloadUrl(choice.url)) {
@@ -564,7 +567,14 @@ export function offlinePlayback(entry) {
 // context: the title/episode (as for openStreams); choice: the stream picked.
 export async function openDownloadSheet(context, choice) {
   if (!supported()) {
-    toast("This browser can't save videos for offline.");
+    toast(cantSave(downloadsProblem()));
+    return;
+  }
+  try {
+    await navigator.storage.getDirectory();
+  } catch (error) {
+    // Private Browsing, or storage switched off: say what the browser said.
+    toast(cantSave(`the app's storage isn't available (${error?.name || "unknown error"})`));
     return;
   }
   if (!canDownloadUrl(choice?.url)) {

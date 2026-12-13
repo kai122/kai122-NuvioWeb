@@ -159,3 +159,11 @@ test("offline saving is allowed on a page without the worker-only file writer", 
   assert.equal(canSaveOffline({ Worker: page.Worker, navigator: {} }), false);
   assert.equal(canSaveOffline({ navigator: page.navigator }), false);
 });
+
+test("says why downloads can't work on a device", async () => {
+  const { offlineSaveProblem } = await import("../../app/js/downloadsCore.js");
+  const storage = { getDirectory: async () => ({}) };
+  assert.equal(offlineSaveProblem({ Worker() {}, navigator: { storage } }), "");
+  assert.match(offlineSaveProblem({ navigator: { storage } }), /background downloads/);
+  assert.match(offlineSaveProblem({ Worker() {}, navigator: {} }), /private file storage/);
+});
