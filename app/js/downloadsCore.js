@@ -114,3 +114,13 @@ export function sortDownloads(list) {
     );
   });
 }
+
+// Whether this browser can keep videos in the app's own storage. Checked on the
+// page, where browsers (Safari included) don't show the worker-only file
+// writer, so only what the page can see is checked here.
+export function canSaveOffline(scope) {
+  return (
+    typeof scope.Worker === "function" &&
+    typeof scope.navigator?.storage?.getDirectory === "function"
+  );
+}
