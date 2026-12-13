@@ -163,3 +163,28 @@ test("a missing Workers AI binding gives a clear error", async () => {
   const res = await worker.fetch(req("/picks", { likes }), e);
   assert.equal(res.status, 503);
 });
+
+test("without the usage counter it refuses instead of running uncapped", async () => {
+  const e = env({ picks: [] });
+  delete e.USAGE;
+  const res = await worker.fetch(req("/picks", { likes }), e);
+  assert.equal(res.status, 503);
+  assert.equal(e.calls.length, 0);
+});
+
+test("an unreadable answer says what came back", async () => {
+  const res = await worker.fetch(req("/picks", { likes }), env("I can't help with that"));
+  const body = await res.json();
+  assert.deepEqual(body.picks, []);
+  assert.match(body.unread, /can't help/);
+});
+
+test("a cut-off answer keeps the picks that arrived whole", () => {
+  const out = parsePicks(
+    '{"picks":[{"title":"Dark Matter","year":"2024","type":"tv","why":"x"},{"title":"Fringe","ye'
+  );
+  assert.deepEqual(
+    out.map((p) => p.title),
+    ["Dark Matter"]
+  );
+});

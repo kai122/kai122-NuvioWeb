@@ -7,14 +7,14 @@ main = "ai-worker.js"
 compatibility_date = "2024-11-01"
 workers_dev = true
 
-[ai]
-binding = "AI"
-
 # Today's request count lives in the existing "nuvio-relay-log" namespace,
 # under keys starting with "ai-count:". Nothing else is stored.
 kv_namespaces = [
   { binding = "USAGE", id = "6877d5f8c90f4ee4b82fbb741e6603fd" }
 ]
+
+[ai]
+binding = "AI"
 
 [vars]
 MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
