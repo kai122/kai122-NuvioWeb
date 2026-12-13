@@ -10,8 +10,10 @@
 // - subtitles for your languages: saved next to it when the download starts;
 // - posters and backgrounds: the service worker keeps a copy for offline.
 //
-// iPadOS only lets a web app work while it's open on screen, so downloads
-// run while Nuvio is open and carry on from where they stopped next time.
+// Downloads run in the background of the app: they keep going on any page of
+// Nuvio. iPadOS pauses a web app once you switch to another app or lock the
+// screen, so then they stop, and carry on from where they got to as soon as
+// Nuvio is back on screen.
 import { h, icon, safeHttpUrl } from "./dom.js";
 import { openSheet, toast } from "./sheet.js";
 import { pref } from "./prefs.js";
@@ -169,6 +171,7 @@ let stopReason = null; // "pause" | "delete" while a stop is on its way
 let retryTimer = null;
 let lastProgressSave = 0;
 let resolving = false;
+let lastActivity = 0; // last time the worker reported anything
 
 function getWorker() {
   if (worker) return worker;
@@ -193,6 +196,7 @@ function streamRelayUrl(url) {
 }
 
 function onWorkerMessage(message) {
+  lastActivity = Date.now();
   const entry = getDownload(message.id);
   if (message.type === "progress") {
     if (!entry) return;
@@ -313,6 +317,7 @@ async function pump() {
 
 function start(entry) {
   active = entry.id;
+  lastActivity = Date.now();
   Object.assign(entry, { status: "downloading", error: "", retryAt: 0 });
   changed();
   holdScreen(true);
@@ -323,6 +328,28 @@ function start(entry) {
     id: entry.id,
     urls: [entry.url, streamRelayUrl(entry.url)].filter(Boolean)
   });
+}
+
+// After iPadOS has paused the app, a download's connection can hang without
+// ever failing. If the worker has gone quiet for longer than `limit`, start a
+// fresh worker, which carries on from the bytes already saved.
+function restartIfStuck(limit) {
+  if (!active || document.visibilityState !== "visible") return;
+  if (Date.now() - lastActivity < limit) return;
+  const id = active;
+  const reason = stopReason;
+  worker?.terminate();
+  worker = null;
+  active = null;
+  stopReason = null;
+  const entry = getDownload(id);
+  if (reason === "delete") deleteFiles(id);
+  else if (reason === "pause" && entry) entry.status = "paused";
+  else if (entry && entry.status === "downloading") {
+    Object.assign(entry, { status: "queued", retryAt: 0, error: "Reconnecting…" });
+  }
+  changed();
+  pump();
 }
 
 // Source for an episode queued without one: the same release group as the
@@ -600,7 +627,7 @@ export async function openDownloadSheet(context, choice) {
     const first = queueDownload(context, choice);
     if (!first) return;
     if (count) queueFollowing(context, first, count);
-    toast("Downloading. Keep Nuvio open on screen until it's done.");
+    toast("Downloading. Carry on using Nuvio while it saves.");
   };
   const option = (text, hint, onClick) =>
     h(
@@ -692,12 +719,20 @@ if (supported()) {
     for (const e of list) if (e.status === "queued") e.retryAt = 0;
     pump();
   });
+  let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible") {
+      hiddenAt = Date.now();
+      return;
+    }
     if (active) holdScreen(true);
     for (const e of list) if (e.status === "queued") e.retryAt = 0;
     pump();
+    // Back from another app: if the running download doesn't pick up again
+    // within a few seconds, restart it from where it got to.
+    if (hiddenAt && Date.now() - hiddenAt > 3000) setTimeout(() => restartIfStuck(8000), 8000);
   });
+  setInterval(() => restartIfStuck(45000), 15000);
   window.addEventListener("pagehide", () => {
     if (Date.now() - lastSaved > 1000) save();
   });
@@ -738,3 +773,46 @@ export function progressRatio(entry) {
 }
 
 export { formatBytes };
+
+// A small "Downloading 42%" chip on every page (but the player and the
+// Downloads tab itself), so a download can be left to run while you browse.
+// Tapping it opens Downloads.
+export function mountDownloadChip({ hiddenOn = () => false, open = () => {} } = {}) {
+  if (!supported()) return;
+  const text = h("span.download-chip-text");
+  const ring = h("span.download-chip-ring");
+  const chip = h(
+    "button.download-chip",
+    { type: "button", "aria-label": "Downloads", onclick: () => open() },
+    ring,
+    text
+  );
+  chip.hidden = true;
+  document.body.append(chip);
+  let queuedRender = false;
+  const render = () => {
+    queuedRender = false;
+    const running = list.filter((e) => e.status === "downloading" || e.status === "queued");
+    if (!running.length || hiddenOn()) {
+      chip.hidden = true;
+      return;
+    }
+    const current = list.find((e) => e.status === "downloading") || running[0];
+    const ratio = progressRatio(current);
+    const more = running.length > 1 ? ` · ${running.length - 1} more` : "";
+    text.textContent =
+      current.status === "downloading"
+        ? `Downloading ${Math.floor(ratio * 100)}%${more}`
+        : `${current.error || "Waiting"}${more}`;
+    ring.style.setProperty("--progress", `${Math.round(ratio * 360)}deg`);
+    chip.hidden = false;
+  };
+  const later = () => {
+    if (queuedRender) return;
+    queuedRender = true;
+    requestAnimationFrame(render);
+  };
+  window.addEventListener("nuvio:downloads", later);
+  window.addEventListener("hashchange", later);
+  render();
+}

@@ -5070,3 +5070,43 @@ html.is-standalone body {
   color: var(--text-2);
   font-size: 13px;
 }
+
+/* "Downloading 42%" chip, shown on every page while a download runs. */
+.download-chip {
+  position: fixed;
+  z-index: 60;
+  left: max(16px, env(safe-area-inset-left));
+  bottom: calc(env(safe-area-inset-bottom) + 18px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 7px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(28, 28, 30, 0.82);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.download-chip[hidden] {
+  display: none;
+}
+.download-chip-ring {
+  --progress: 0deg;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: conic-gradient(#fff var(--progress), rgba(255, 255, 255, 0.22) 0);
+  -webkit-mask: radial-gradient(circle, transparent 5px, #000 5.5px);
+  mask: radial-gradient(circle, transparent 5px, #000 5.5px);
+}
+@media (max-width: 700px) {
+  .download-chip {
+    bottom: calc(env(safe-area-inset-bottom) + 74px);
+  }
+}
