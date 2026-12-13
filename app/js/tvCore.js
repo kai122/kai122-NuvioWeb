@@ -115,3 +115,11 @@ export function pickNext(from, candidates, dir) {
   }
   return best ? best.id : null;
 }
+
+// The CSS zoom for a window `width` px wide. Screens 1400 px and wider are
+// drawn at an iPad-like 1280 px width and scaled up to fill the TV.
+export function zoomFor(width) {
+  const w = Number(width) || 0;
+  if (w < 1400) return 1;
+  return Math.round((w / 1280) * 1000) / 1000;
+}

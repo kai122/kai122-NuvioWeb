@@ -2,7 +2,7 @@
 // browser, mapping remote keys and picking the next card to focus.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isTvMode, isTvUserAgent, keyAction, pickNext } from "../../app/js/tvCore.js";
+import { isTvMode, isTvUserAgent, keyAction, pickNext, zoomFor } from "../../app/js/tvCore.js";
 
 const VIDAA =
   "Mozilla/5.0 (Linux; VIDAA/7.0(Hisense;SmartTV;65U7N;MT9618/V0000.07.00A.N0101;FHD)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36 Odin/120.6099.4.10";
@@ -113,4 +113,21 @@ test("pickNext gives ties to the earlier candidate", () => {
   const b = { id: "b", rect: { left: 250, top: 200, right: 350, bottom: 300 } };
   assert.equal(pickNext(from, [a, b], "right"), "a");
   assert.equal(pickNext(from, [b, a], "right"), "b");
+});
+
+test("zoomFor draws big screens at an iPad-like 1280 px width", () => {
+  assert.equal(zoomFor(1920), 1.5);
+  assert.equal(zoomFor(3840), 3);
+  assert.equal(zoomFor(2560), 2);
+});
+
+test("zoomFor leaves 1280 px and smaller screens alone", () => {
+  assert.equal(zoomFor(1280), 1);
+  assert.equal(zoomFor(1366), 1);
+  assert.equal(zoomFor(800), 1);
+});
+
+test("zoomFor rounds to 3 decimals", () => {
+  assert.equal(zoomFor(1600), 1.25);
+  assert.equal(zoomFor(1500), 1.172);
 });

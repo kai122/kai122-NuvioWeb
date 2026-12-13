@@ -28,7 +28,9 @@ import { renderStats } from "./screens/stats.js";
 import { refreshEpisodeNews, newEpisodeList } from "./episodeNews.js";
 import { pullCompanion } from "./services/companionSync.js";
 import { watchViewport } from "./viewport.js";
+import { initTvMode } from "./tv.js";
 
+initTvMode();
 watchViewport();
 
 const TAB_ROUTES = new Set(["home", "search", "library", "downloads", "profile"]);

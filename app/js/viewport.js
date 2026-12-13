@@ -6,6 +6,11 @@
 // window ended and float over the page. Fixed chrome is therefore placed from
 // the top, using the size measured here, and re-measured a few times while the
 // window settles (Stage Manager animates the resize).
+//
+// In TV mode the page is drawn with CSS zoom (tv.js), so the size is given in
+// the page's own (unzoomed) pixels: the measured size divided by the zoom.
+import { tvZoom } from "./tv.js";
+
 const root = document.documentElement;
 let frame = 0;
 let timers = [];
@@ -19,13 +24,14 @@ function typing() {
 function measure() {
   frame = 0;
   const vv = window.visualViewport;
-  const width = Math.round(window.innerWidth || root.clientWidth);
+  const zoom = tvZoom();
+  const width = Math.round((window.innerWidth || root.clientWidth) / zoom);
   let height = window.innerHeight || root.clientHeight;
   // The visual viewport follows the window more closely, but it also shrinks
   // for the on-screen keyboard: then keep the window's own height so the tab
   // bar and sheets don't jump up while typing.
   if (vv && !typing() && Math.abs((vv.scale || 1) - 1) < 0.01) height = vv.height;
-  height = Math.round(height);
+  height = Math.round(height / zoom);
   if (!(width > 0 && height > 0)) return;
   const key = `${width}x${height}`;
   if (key === last) return;
