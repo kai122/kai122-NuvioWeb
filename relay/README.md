@@ -107,3 +107,31 @@ and names of the shows it should watch. No account, email or history.
    Notification** to check. Do this on each device you want alerts on.
 
 The show list updates by itself when you save shows or watch something new.
+
+# AI worker (Picked for you, and the month summary in Stats)
+
+[`ai-worker.js`](ai-worker.js) runs as the `nuvio-ai` Worker on Cloudflare
+Workers AI's free allowance (10,000 Neurons a day, reset at midnight UTC). It
+does two things for the app: suggests shows and films from the titles you
+watch most (**Picked for you** on Home), and writes a two-sentence summary of
+your month in **Library → Stats**.
+
+- **What it gets:** only titles, years and kinds (TV or film), or a few watch
+  totals. Never stream links, add-ons, accounts or keys. Nothing is stored
+  apart from a count of the day's requests.
+- **Cost:** it stays free. `DAILY_LIMIT` in
+  [`wrangler.ai.toml`](wrangler.ai.toml) (35 requests a day, about 200 Neurons
+  each) keeps it under the free allowance; after that it answers "used up"
+  until the next day and the app falls back to TMDB's "more like this". The app
+  asks at most once a day per profile.
+- **Who can use it:** only the app's own site (the same Origin check as the
+  relay), with short, checked inputs and fixed prompts, so it can't be used as
+  a general AI endpoint.
+- **Model:** `@cf/meta/llama-3.3-70b-instruct-fp8-fast`. For more requests a
+  day on the same allowance, switch `MODEL` to
+  `@cf/meta/llama-3.1-8b-instruct-fp8-fast` (about 6 times cheaper, simpler
+  suggestions) and raise `DAILY_LIMIT`.
+
+It deploys from GitHub like the relay: changes on `main` run the **Deploy AI
+worker** workflow with the same `CLOUDFLARE_API_TOKEN` secret. The app's
+settings for it are in **Settings → Media → Library & Stats**.

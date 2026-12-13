@@ -22,6 +22,8 @@ import { checkReleaseAlerts } from "./services/alerts.js";
 import { account, downloadAccount } from "./services/nuvioAccount.js";
 import { setupAppMode } from "./install.js";
 import { syncPushShows } from "./services/push.js";
+import { runAutoLibrary } from "./smart.js";
+import { renderStats } from "./screens/stats.js";
 
 const TAB_ROUTES = new Set(["home", "search", "library", "downloads", "profile"]);
 const view = h("main.view");
@@ -60,6 +62,8 @@ function build(route) {
       return renderLibrary();
     case "downloads":
       return renderDownloads();
+    case "stats":
+      return renderStats();
     case "profile":
       return renderSettings(route.params);
     case "addons":
@@ -227,6 +231,7 @@ async function boot() {
 function refreshFromAccount() {
   if (!account()) return;
   downloadAccount()
+    .then(() => runAutoLibrary().catch(() => {}))
     .then(() => {
       homeScreen?.destroy?.();
       homeScreen = null;
@@ -255,6 +260,7 @@ function runLaunchTasks() {
   // Signed in to Nuvio: refresh from the account once per launch.
   if (account()) setTimeout(refreshFromAccount, 1500);
   setTimeout(() => checkReleaseAlerts(), 3000);
+  if (!account()) setTimeout(() => runAutoLibrary().catch(() => {}), 4000);
   syncPushShows({ delay: 8000 });
 }
 

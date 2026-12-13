@@ -1,0 +1,21 @@
+# Deploys ai-worker.js as the "nuvio-ai" Worker (AI picks and month summaries).
+# Used by .github/workflows/deploy-ai.yml with the CLOUDFLARE_API_TOKEN secret.
+# Runs on Workers AI's free daily allowance (10,000 Neurons). DAILY_LIMIT keeps
+# the worker well under it: each request uses roughly 150 to 250 Neurons.
+name = "nuvio-ai"
+main = "ai-worker.js"
+compatibility_date = "2024-11-01"
+workers_dev = true
+
+[ai]
+binding = "AI"
+
+# Today's request count lives in the existing "nuvio-relay-log" namespace,
+# under keys starting with "ai-count:". Nothing else is stored.
+kv_namespaces = [
+  { binding = "USAGE", id = "6877d5f8c90f4ee4b82fbb741e6603fd" }
+]
+
+[vars]
+MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+DAILY_LIMIT = "35"

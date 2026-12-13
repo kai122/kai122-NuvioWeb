@@ -2,6 +2,7 @@ import { h, icon, fill } from "../dom.js";
 import { store } from "../store.js";
 import { posterCard, pageHeader, emptyState } from "../components.js";
 import { openSheet, optionList } from "../sheet.js";
+import { navigate } from "../router.js";
 
 const SORTS = [
   { value: "added", label: "Recently added" },
@@ -30,7 +31,15 @@ export function renderLibrary() {
   const root = h(
     "div.screen.screen-library",
     {},
-    pageHeader("Library"),
+    pageHeader(
+      "Library",
+      h(
+        "button.pill-button.is-ghost",
+        { type: "button", onclick: () => navigate("stats"), "aria-label": "Your watch stats" },
+        icon("chart", 18),
+        "Stats"
+      )
+    ),
     h("div.library-bar", {}, segments, sortButton),
     content
   );

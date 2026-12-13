@@ -184,6 +184,13 @@ export const CATEGORIES = [
         title: "Playback",
         sub: "Player, subtitles, and auto-play",
         icon: null
+      },
+      {
+        t: "nav",
+        page: "librarystats",
+        title: "Library & Stats",
+        sub: "Auto-add shows, watch stats and AI picks",
+        icon: null
       }
     ]
   },
@@ -998,6 +1005,59 @@ export const PAGES = {
     parent: "content",
     rows: [],
     custom: "addons"
+  },
+  librarystats: {
+    id: "librarystats",
+    title: "Library & Stats",
+    parent: "watch",
+    rows: [
+      { t: "section", title: "LIBRARY" },
+      {
+        t: "toggle",
+        pref: "lib.auto",
+        title: "Add shows to Library automatically",
+        sub: "Once you've watched enough episodes of a show, it's saved to your Library. Shows you remove yourself aren't added again.",
+        def: true
+      },
+      {
+        t: "select",
+        pref: "lib.autoAfter",
+        title: "Add after",
+        sub: "How many episodes of a show you watch before it's added.",
+        def: 3,
+        opts: [
+          { v: 2, l: "2 episodes" },
+          { v: 3, l: "3 episodes" },
+          { v: 4, l: "4 episodes" },
+          { v: 5, l: "5 episodes" }
+        ]
+      },
+      { t: "section", title: "STATS" },
+      {
+        t: "toggle",
+        pref: "stats.on",
+        title: "Count my watch time",
+        sub: "Adds up minutes watched on this device for the Stats page in your Library. Stays on this device.",
+        def: true
+      },
+      { t: "section", title: "AI" },
+      {
+        t: "toggle",
+        pref: "ai.on",
+        title: "AI picks and summaries",
+        sub: 'Shows "Picked for you" on Home and a month summary in Stats. Only show titles and watch totals are sent to your free Cloudflare AI worker, never links or accounts.',
+        def: true
+      },
+      {
+        t: "text",
+        pref: "ai.url",
+        title: "AI service address",
+        sub: "Leave empty to use your own Nuvio AI worker.",
+        ph: "https://nuvio-ai.nuvio-ff2c9472.workers.dev",
+        empty: "Your worker",
+        secret: false
+      }
+    ]
   },
   playback: {
     id: "playback",
