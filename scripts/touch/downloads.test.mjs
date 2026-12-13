@@ -145,3 +145,17 @@ test("service worker file list covers the app, not launch images", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("offline saving is allowed on a page without the worker-only file writer", async () => {
+  const { canSaveOffline } = await import("../../app/js/downloadsCore.js");
+  // Like Safari's page: storage and workers, but no createSyncAccessHandle here.
+  function FileSystemFileHandle() {}
+  const page = {
+    Worker: function Worker() {},
+    FileSystemFileHandle,
+    navigator: { storage: { getDirectory: async () => ({}) } }
+  };
+  assert.equal(canSaveOffline(page), true);
+  assert.equal(canSaveOffline({ Worker: page.Worker, navigator: {} }), false);
+  assert.equal(canSaveOffline({ navigator: page.navigator }), false);
+});

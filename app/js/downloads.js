@@ -26,7 +26,8 @@ import {
   downloadId,
   nextDownloaded,
   followingEpisodes,
-  sortDownloads
+  sortDownloads,
+  canSaveOffline
 } from "./downloadsCore.js";
 
 const LIST_KEY = "nuvioTouch.downloads";
@@ -36,11 +37,9 @@ export const ART_CACHE = "nuvio-downloads-art";
 const SAVE_PROGRESS_MS = 5000;
 const MAX_QUIET_RETRIES = 6;
 
-const supported = () =>
-  typeof Worker !== "undefined" &&
-  !!navigator.storage?.getDirectory &&
-  typeof FileSystemFileHandle !== "undefined" &&
-  "createSyncAccessHandle" in FileSystemFileHandle.prototype;
+// The direct file writes (createSyncAccessHandle) only exist inside a worker,
+// so they can't be checked from here: the worker reports it if they're missing.
+const supported = () => canSaveOffline(globalThis);
 export const downloadsSupported = supported;
 
 // --- The list -------------------------------------------------------------------
