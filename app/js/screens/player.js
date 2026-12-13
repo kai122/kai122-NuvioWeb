@@ -377,7 +377,11 @@ export function renderPlayer() {
     showControls(true);
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!video.paused && !scrubbing && !panelHost.firstChild) showControls(false);
+      if (video.paused || scrubbing || panelHost.firstChild) return;
+      showControls(false);
+      // On a TV, a button left focused on the hidden controls would take the
+      // next OK press meant for the video.
+      if (isTvMode() && chrome.contains(document.activeElement)) document.activeElement.blur();
     }, HIDE_AFTER_MS);
   }
 
@@ -1846,7 +1850,12 @@ export function renderPlayer() {
       return;
     }
     stopHls();
-    const instance = new Hls({ enableWorker: true, startPosition: startAt > 0 ? startAt : -1 });
+    const instance = new Hls({
+      enableWorker: true,
+      // The ES module build only uses a worker when given its file.
+      workerPath: new URL("../../vendor/hls.worker.js", import.meta.url).href,
+      startPosition: startAt > 0 ? startAt : -1
+    });
     hls = instance;
     hlsRecovered = false;
     instance.on(Hls.Events.ERROR, (_, data) => {
@@ -2341,9 +2350,16 @@ export function renderPlayer() {
       seekBy(action === "rw" ? -10 : 10);
       return;
     }
-    wake();
+    // Controls that had faded out: a button left focused on them doesn't
+    // count, so OK and the arrows drive the video again. Read this before
+    // wake() shows the controls (and makes that button reachable again).
+    if (!root.classList.contains("controls-visible") && chrome.contains(document.activeElement))
+      document.activeElement.blur();
     const focused = tvFocused();
     const errorShown = !errorBox.classList.contains("is-hidden");
+    // Down with nothing focused means "keep watching": leave the controls hidden.
+    if (action === "down" && !focused && !panelHost.firstChild && !errorShown) return;
+    wake();
     if (action === "ok") {
       if (!focused) {
         if (panelHost.firstChild || errorShown) tvFocus(tvEntry());
