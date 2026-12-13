@@ -1,3 +1,4 @@
+import "./sentry.js";
 import "./prefs.js";
 import { h, prefersReducedMotion, fill } from "./dom.js";
 import { store } from "./store.js";
