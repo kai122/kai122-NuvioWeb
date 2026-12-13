@@ -70,41 +70,52 @@ function centre(r) {
   return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
 }
 
+// How far `r` lies past `from` in `dir` (negative if they overlap that way),
+// or null if its centre isn't past the centre of `from`.
+function gapPast(from, r, dir) {
+  const f = centre(from);
+  const c = centre(r);
+  if (dir === "right") return c.x > f.x + 1 ? r.left - from.right : null;
+  if (dir === "left") return c.x < f.x - 1 ? from.left - r.right : null;
+  if (dir === "down") return c.y > f.y + 1 ? r.top - from.bottom : null;
+  if (dir === "up") return c.y < f.y - 1 ? from.top - r.bottom : null;
+  return null;
+}
+
 // The id of the best candidate to move focus to from `from` in `dir`, or null.
-// Score: gap along dir plus twice the centre distance across it. Candidates
-// that overlap `from` across dir (same row or column) beat ones that don't.
+// Up and Down go to the nearest row first: candidates further than the
+// nearest one by more than the height of `from` are left out, so a short row
+// (2 cards on the left) is not skipped for a wide banner or a long row behind
+// it. Left and Right don't limit the distance: a card in the same row always
+// wins, however far (as Android's focus finder does).
+// Among what's left, candidates that overlap `from` across dir (same row or
+// column) beat ones that don't; then the lowest score wins: gap along dir
+// plus twice the centre distance across it. Ties go to the earlier candidate.
 export function pickNext(from, candidates, dir) {
+  if (dir !== "up" && dir !== "down" && dir !== "left" && dir !== "right") return null;
   const f = centre(from);
   const across = dir === "left" || dir === "right" ? "y" : "x";
+  const past = [];
+  let nearest = Infinity;
+  for (const cand of candidates || []) {
+    const gap = gapPast(from, cand.rect, dir);
+    if (gap === null) continue;
+    const g = Math.max(0, gap);
+    past.push({ cand, g });
+    if (g < nearest) nearest = g;
+  }
+  const limit = across === "x" ? nearest + (from.bottom - from.top) : Infinity;
   let best = null;
   let bestOverlap = false;
   let bestScore = Infinity;
-  for (const cand of candidates || []) {
+  for (const { cand, g } of past) {
+    if (g > limit) continue;
     const r = cand.rect;
-    const c = centre(r);
-    let past;
-    let gap;
-    if (dir === "right") {
-      past = c.x > f.x + 1;
-      gap = r.left - from.right;
-    } else if (dir === "left") {
-      past = c.x < f.x - 1;
-      gap = from.left - r.right;
-    } else if (dir === "down") {
-      past = c.y > f.y + 1;
-      gap = r.top - from.bottom;
-    } else if (dir === "up") {
-      past = c.y < f.y - 1;
-      gap = from.top - r.bottom;
-    } else {
-      return null;
-    }
-    if (!past) continue;
     const overlap =
       across === "y"
         ? r.top < from.bottom && r.bottom > from.top
         : r.left < from.right && r.right > from.left;
-    const score = Math.max(0, gap) + 2 * Math.abs(c[across] - f[across]);
+    const score = g + 2 * Math.abs(centre(r)[across] - f[across]);
     const better =
       best === null || (overlap && !bestOverlap) || (overlap === bestOverlap && score < bestScore);
     if (better) {

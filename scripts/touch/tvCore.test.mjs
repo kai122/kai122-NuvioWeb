@@ -96,6 +96,42 @@ test("pickNext goes up to a wide banner from any card in the top row", () => {
   }
 });
 
+// A long row, a short row of 2 cards on the left (Continue Watching), and
+// another long row.
+function shortRowBetween() {
+  const cards = [];
+  for (let c = 0; c < 8; c += 1) {
+    const left = c * 120;
+    cards.push({ id: `top${c}`, rect: { left, top: 0, right: left + 100, bottom: 150 } });
+    cards.push({ id: `bottom${c}`, rect: { left, top: 400, right: left + 100, bottom: 550 } });
+  }
+  for (let c = 0; c < 2; c += 1) {
+    const left = c * 120;
+    cards.push({ id: `short${c}`, rect: { left, top: 200, right: left + 100, bottom: 350 } });
+  }
+  return cards;
+}
+
+test("pickNext goes down to a short row instead of skipping it", () => {
+  const cards = shortRowBetween();
+  assert.equal(pickNext(rectOf(cards, "top7"), cards, "down"), "short1");
+  assert.equal(pickNext(rectOf(cards, "top0"), cards, "down"), "short0");
+});
+
+test("pickNext goes up to a short row instead of skipping it", () => {
+  const cards = shortRowBetween();
+  assert.equal(pickNext(rectOf(cards, "bottom7"), cards, "up"), "short1");
+  assert.equal(pickNext(rectOf(cards, "bottom1"), cards, "up"), "short1");
+});
+
+test("pickNext goes up to a short row, not over it to a wide banner", () => {
+  const cards = shortRowBetween()
+    .filter((c) => !c.id.startsWith("top"))
+    .concat({ id: "hero", rect: { left: 0, top: -300, right: 960, bottom: 150 } });
+  assert.equal(pickNext(rectOf(cards, "bottom7"), cards, "up"), "short1");
+  assert.equal(pickNext(rectOf(cards, "short1"), cards, "up"), "hero");
+});
+
 test("pickNext prefers a card in the same row over a nearer one a row down", () => {
   const from = { left: 0, top: 0, right: 100, bottom: 150 };
   const sameRow = { id: "same", rect: { left: 400, top: 0, right: 500, bottom: 150 } };

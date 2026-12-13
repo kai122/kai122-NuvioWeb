@@ -36,12 +36,19 @@ export function clearPrefs(prefixes) {
   window.dispatchEvent(new CustomEvent("nuvio:pref", { detail: { key: "*", value: null } }));
 }
 
+// Settings that belong to this device and stay out of backups: "tv." ones
+// (a backup made on the TV must not turn TV mode on on the iPad).
+function deviceOnly(key) {
+  return key.startsWith("tv.");
+}
+
 export function allPrefs() {
   const out = {};
   try {
     for (const name of Object.keys(localStorage)) {
-      if (name.startsWith(PREFIX))
-        out[name.slice(PREFIX.length)] = JSON.parse(localStorage.getItem(name));
+      if (!name.startsWith(PREFIX)) continue;
+      const key = name.slice(PREFIX.length);
+      if (!deviceOnly(key)) out[key] = JSON.parse(localStorage.getItem(name));
     }
   } catch (_) {
     /* ignore */
@@ -53,7 +60,7 @@ export function importPrefs(data) {
   if (!data || typeof data !== "object") return 0;
   let count = 0;
   for (const [key, value] of Object.entries(data)) {
-    if (!/^[\w.]{1,60}$/.test(key)) continue;
+    if (!/^[\w.]{1,60}$/.test(key) || deviceOnly(key)) continue;
     if (typeof value === "object" && value !== null) continue; // only plain values
     try {
       localStorage.setItem(PREFIX + key, JSON.stringify(value));

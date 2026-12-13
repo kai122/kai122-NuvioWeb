@@ -169,12 +169,14 @@ function nearestTo(rect, items) {
 }
 
 // The element a page or sheet starts on: the first that isn't a back button
-// (in a sheet of options, the selected option).
+// or a text box (focusing a text box opens the TV's on-screen keyboard); in a
+// sheet of options, the selected option. Null if there are only text boxes.
 function firstOf(items, inSheet = false) {
   const selected = inSheet && items.find((item) => item.el.classList.contains("is-selected"));
   if (selected) return selected.el;
-  const notBack = items.find((item) => !item.el.matches(BACK_BUTTONS));
-  return notBack ? notBack.el : items.length ? items[0].el : null;
+  const notText = items.filter((item) => !isTyping(item.el));
+  const notBack = notText.find((item) => !item.el.matches(BACK_BUTTONS));
+  return notBack ? notBack.el : notText.length ? notText[0].el : null;
 }
 
 // Somewhere for focus to go when nothing usable has it: near where it last
@@ -187,9 +189,9 @@ function recover(scope, items) {
     if (lastRect) return nearestTo(lastRect, notText.length ? notText : items);
     const view = document.querySelector("main.view");
     const inView = items.filter((item) => view && view.contains(item.el));
-    return firstOf(inView.length ? inView : items);
+    return firstOf(inView) || firstOf(items) || items[0].el;
   }
-  return firstOf(items, true);
+  return firstOf(items, true) || items[0].el;
 }
 
 function overlapsAcross(from, r, dir) {
@@ -438,9 +440,12 @@ function watchSheets() {
 // Call once at launch, before the tab bar is made.
 export function initTvMode() {
   readQuery();
-  // Changing the setting reloads the app, on or off.
+  // Changing the setting reloads the app, on or off (not when the option
+  // that's already set is chosen again).
+  const modeAtStart = pref("tv.mode", "auto");
   window.addEventListener("nuvio:pref", (event) => {
-    if (event.detail && event.detail.key === "tv.mode") location.reload();
+    if (!event.detail || event.detail.key !== "tv.mode") return;
+    if (pref("tv.mode", "auto") !== modeAtStart) location.reload();
   });
   if (!wantsTv()) return;
   root.classList.add("tv");
