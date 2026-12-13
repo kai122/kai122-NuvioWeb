@@ -38,6 +38,7 @@
 
 **Interfaces:**
 - Produces:
+  - `isTvMode(): boolean` — `typeof document !== "undefined" && document.documentElement.classList.contains("tv")`. The one TV-mode check every other module uses (tv.js sets the class).
   - `isTvUserAgent(ua: string): boolean` — true if ua matches `/VIDAA|Hisense|SmartTV|SMART-TV|Tizen|Web0S|webOS|HbbTV|Odin\//i` and NOT `/iPad|iPhone|Android(?!.*TV)/`.
   - `keyAction(event: {key?, keyCode?}, { typing = false } = {}): "up"|"down"|"left"|"right"|"ok"|"back"|"playpause"|"play"|"pause"|"stop"|"ff"|"rw"|null`
     Map: ArrowUp/38 up, ArrowDown/40 down, ArrowLeft/37 left, ArrowRight/39 right, Enter/13 ok; Backspace/8, Escape/27, GoBack, BrowserBack, 461, 10009 back; MediaPlayPause/179/463 playpause; MediaPlay/415 play; MediaPause/19 pause; MediaStop/413 stop; MediaFastForward/417 ff; MediaRewind/412 rw. When `typing` is true: Backspace, Left, Right and Enter return null (the text box handles them); Up/Down/Escape still map.
@@ -59,7 +60,7 @@
 **Interfaces:**
 - Consumes: Task 1 exports.
 - Produces (from `app/js/tv.js`):
-  - `isTvMode(): boolean`
+  - re-exports `isTvMode` from `tvCore.js`
   - `initTvMode(): void` — reads pref `"tv.mode"` (`"auto"` default | `"on"` | `"off"`); a `?tv=1` / `?tv=0` query sets it to `"on"`/`"off"` via `setPref` and removes the query with `history.replaceState`; when on: adds `tv` class to `<html>`, sets zoom, installs the key handler, listens for route changes (`onRoute`) to focus the first focusable in `main.view` after the swap (after a `requestAnimationFrame` + 50 ms).
   - `tvZoom(): number` — 1 when not TV mode.
   - Dispatches `window` CustomEvent `"nuvio:tvkey"` with `detail: { action }` for every mapped key while the route is `play`; tv.js does no spatial navigation on the `play` route (the player handles keys).
@@ -84,7 +85,7 @@
 - Test: `scripts/touch/playbackCore.test.mjs`
 
 **Interfaces:**
-- Consumes: `isTvMode()` from `app/js/tv.js` (Task 2; if Task 2 isn't merged yet, import it anyway — it's on the integration branch before merge), `"nuvio:tvkey"` events.
+- Consumes: `isTvMode()` from `app/js/tvCore.js` (Task 1), `"nuvio:tvkey"` events (fired by Task 2's tv.js, built in parallel; the player only listens).
 - Produces (from `playbackCore.js`):
   - `looksHls(url: string): boolean` — `/\.m3u8(\?|#|$)|\/hls\//i`.
   - `playMethod({ url, mkv, canNativeHls, hasMse }): "native"|"hlsjs"|"remux"` — mkv → `"remux"`; HLS and not `canNativeHls` and `hasMse` → `"hlsjs"`; else `"native"`.
@@ -94,7 +95,7 @@
 - [ ] **Step 2:** FAIL. **Step 3:** implement. **Step 4:** PASS.
 - [ ] **Step 5: player** — in `loadSource`, when `playMethod(...)` is `"hlsjs"` (`canNativeHls = !!video.canPlayType("application/vnd.apple.mpegurl")`, `hasMse = !!(window.MediaSource || window.ManagedMediaSource)`), `await import("../../vendor/hls.min.mjs")`, create `new Hls({ enableWorker: true })`, `loadSource(url)`, `attachMedia(video)`, start at `startAt`, destroy it on source change and on close, and map fatal hls errors into the player's existing can't-play flow (`cantPlay`/`stuckActions`). Playback Info shows "hls.js" as the engine. The iPad path is unchanged (Safari reports native HLS).
 - [ ] **Step 6: remote keys in the player** — listen for `"nuvio:tvkey"` (only fired in TV mode): ok/playpause → toggle play (when the controls are hidden; when a control is focused, ok clicks it); play/pause → play/pause; left/right and rw/ff → seek −10/+10 s while no control is focused; up/down → show controls and move focus among the control buttons (simple: up focuses the first toolbar button, down returns to "video" mode and hides them after the existing auto-hide); stop/back → close the player the same way its own close button does (and back first closes an open panel). Keep the existing keyboard handler for the iPad.
-- [ ] **Step 7: source pick** — where `autoPick` chooses among playable streams, when `isTvMode()` is true stable-sort the playable list by `tvPenalty` (lower first) before choosing, so a non-DV/non-AV1 source wins if one exists; bingeGroup preference stays first.
+- [ ] **Step 7: source pick** — where `autoPick` chooses among playable streams, when `isTvMode()` (from `tvCore.js`) is true stable-sort the playable list by `tvPenalty` (lower first) before choosing, so a non-DV/non-AV1 source wins if one exists; bingeGroup preference stays first.
 - [ ] **Step 8:** copy hls.js, add its license and a README entry (version 1.7.3, `dist/hls.min.mjs`, Apache-2.0, loaded only for HLS without native support). Check `scripts/touch/sw-files.mjs` still works (the file is precached; acceptable).
 - [ ] **Step 9:** CI commands pass. **Step 10:** Commit "Play HLS with hls.js where the browser can't, remote keys in the player".
 
@@ -128,7 +129,7 @@
 - Test: `scripts/touch/cast.test.mjs`
 
 **Interfaces:**
-- Consumes: Task 4 routes; `isTvMode()` (Task 2); `account()`, `accessToken()`, `renewAccessToken()`, `clientId()`, `CLOUD_PREFIX` from `services/nuvioAccount.js`; `startPlayback()` from `screens/streams.js`; `toast()` from `sheet.js`.
+- Consumes: Task 4 routes; `isTvMode()` from `tvCore.js` (Task 1); `account()`, `accessToken()`, `renewAccessToken()`, `clientId()`, `CLOUD_PREFIX` from `services/nuvioAccount.js`; `startPlayback()` from `screens/streams.js`; `toast()` from `sheet.js`.
 - Produces:
   - `castCore.js`: `castPayload(playback, { startAt }): object` — picks the whitelisted fields of Task 4 (`filename` from `playback.stream?.behaviorHints?.filename`), omits undefined; `canCast(playback): boolean` — false when `playback.offlineId` or no http(s) url; `profileIndex(profileId): number` (same rule as companionSync's `indexOf`; move that helper here and import it in companionSync).
   - `services/cast.js`: `castAvailable(): boolean` (signed in, not TV mode, profile is a Nuvio account profile); `sendToTv(playback, { startAt = 0 } = {}): Promise<{ ok: boolean, tv: boolean, error?: string }>`; `startCastReceiver(): void` — only when `isTvMode()` and signed in; polls `POST /cast/poll` every 3000 ms while `document.visibilityState === "visible"` and the route isn't mid-sign-in; on an item: `toast("Playing from your iPad")` and `startPlayback({ ...item.playback, startAt: item.startAt })`; backs off to 30 s after 3 failures in a row; stops on sign-out.
