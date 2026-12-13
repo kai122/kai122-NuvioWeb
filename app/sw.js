@@ -6,17 +6,33 @@
 // - Every file is fetched fresh first, so a new version arrives on the next
 //   launch and old and new files are never mixed. The saved copy is used only
 //   if the network fails or takes longer than a few seconds.
-// The deploy replaces "dev" with the commit, so each release starts clean.
+// - Every file the app needs is saved when a new version installs, so the
+//   Home Screen app opens with no internet at all (for watching downloads).
+// - Posters and backgrounds of downloaded titles are kept too (downloads.js
+//   saves them), and handed back when an image can't load.
+// The deploy replaces "dev" with the commit, so each release starts clean,
+// and fills FILES with the list of the app's files.
 const VERSION = "dev";
 const CACHE = `nuvio-touch-${VERSION}`;
 const SHELL = ["./", "styles.css", "tokens.css", "env.js", "manifest.json", "js/main.js"];
+const FILES = [];
+const ART_CACHE = "nuvio-downloads-art"; // see downloads.js
 const TIMEOUT_MS = 4000;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      .then((cache) =>
+        // One file failing mustn't stop the rest from being saved.
+        Promise.allSettled(
+          [...new Set([...SHELL, ...FILES])].map((path) =>
+            fetch(new Request(path, { cache: "no-cache" })).then((response) =>
+              response.ok ? cache.put(path, response) : null
+            )
+          )
+        )
+      )
       .catch(() => {})
       .then(() => self.skipWaiting())
   );
@@ -57,10 +73,20 @@ async function fromCache(request) {
 }
 
 async function networkFirst(request) {
+  // No connection at all (flight mode): straight from the saved copy.
+  if (self.navigator.onLine === false) {
+    const cached = await fromCache(request);
+    if (cached) return cached;
+  }
   const cache = await caches.open(CACHE);
-  const network = fetch(request).then((response) => {
-    if (response.ok && response.type === "basic") cache.put(request, response.clone());
-    return response;
+  const network = fetch(request).then(async (response) => {
+    if (response.ok && response.type === "basic" && !response.redirected) {
+      cache.put(request, response.clone());
+      return response;
+    }
+    // A Wi-Fi sign-in page (planes, hotels) answers every request with its
+    // own page: use the saved copy of the app instead, when there is one.
+    return (await fromCache(request)) || response;
   });
   let timer;
   const slow = new Promise((resolve) => {
@@ -79,12 +105,28 @@ async function networkFirst(request) {
   }
 }
 
+// Pictures from other sites: from the internet as usual; with none, the copy
+// saved for a download (if any).
+async function imageWithFallback(request) {
+  try {
+    return await fetch(request);
+  } catch (error) {
+    const cache = await caches.open(ART_CACHE);
+    const saved = await cache.match(request.url);
+    if (saved) return saved;
+    throw error;
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET" || request.headers.has("range")) return;
   const url = new URL(request.url);
-  if (!isOwnFile(url)) return;
-  event.respondWith(networkFirst(request));
+  if (isOwnFile(url)) {
+    event.respondWith(networkFirst(request));
+  } else if (request.destination === "image" && /^https?:$/.test(url.protocol)) {
+    event.respondWith(imageWithFallback(request));
+  }
 });
 
 // ---- New-episode notifications ------------------------------------------------

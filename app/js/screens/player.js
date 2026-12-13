@@ -34,8 +34,19 @@ import {
   externalPlayerLinks,
   copyLink,
   openExternalSheet,
-  openStreams
+  openStreams,
+  startPlayback
 } from "./streams.js";
+import {
+  downloadedFile,
+  downloadedSubtitles,
+  getDownload,
+  downloadFor,
+  nextDownloadedAfter,
+  offlinePlayback,
+  openDownloadSheet
+} from "../downloads.js";
+import { canDownloadUrl } from "../downloadsCore.js";
 
 const SAVE_EVERY_MS = 5000;
 const HIDE_AFTER_MS = 3500;
@@ -100,6 +111,9 @@ export function renderPlayer() {
     queueMicrotask(() => back());
     return { el: root };
   }
+  // Playing a download saved on this device (see downloads.js): no internet
+  // needed, and no other sources to switch to.
+  const offline = !!playback.offlineId;
 
   const video = h("video.player-video", {
     playsinline: true,
@@ -304,11 +318,18 @@ export function renderPlayer() {
       tool("aspect", "Aspect ratio", cycleFit, fitIndex !== 0),
       tool("cc", "Subtitles", openSubtitlesPanel, Boolean(activeSubtitle)),
       audioTracks().length > 1 ? tool("audio", "Audio", openAudio) : null,
-      tool("layers", "Sources", openSources)
+      offline ? null : tool("layers", "Sources", openSources),
+      !offline && canDownloadUrl(playback.url)
+        ? tool("download", "Download to watch offline", () =>
+            openDownloadSheet(playback, { ...playback, stream: playback.stream })
+          )
+        : null
     ];
     if (expanded) {
       items.push(
-        tool("external", "Open in another player", () => openExternalSheet(playback.url)),
+        offline
+          ? null
+          : tool("external", "Open in another player", () => openExternalSheet(playback.url)),
         tool("info", "Playback info", openInfo)
       );
       if (document.fullscreenEnabled || document.webkitFullscreenEnabled)
@@ -838,6 +859,11 @@ export function renderPlayer() {
   // Downloads and parses one add-on subtitle file (SRT, VTT, ASS/SSA, any
   // encoding, gzip). Returns cues, or null when it can't be used.
   async function loadAddonCues(entry) {
+    if (entry.text) {
+      // Saved with a download: already here, no internet needed.
+      const parsed = parseAnySubtitles(entry.text);
+      return parsed.length ? parsed : null;
+    }
     try {
       const url = safeHttpUrl(entry.url);
       if (!url) return null;
@@ -923,7 +949,8 @@ export function renderPlayer() {
       label: languageName(sub.lang),
       source: sub.addonName,
       forced: isForced(sub.id) || isForced(sub.label),
-      url: sub.url
+      url: sub.url,
+      text: sub.text
     }));
     const all = [...native, ...addon];
     const wanted = preferredLanguages();
@@ -1128,10 +1155,13 @@ export function renderPlayer() {
   }
 
   async function loadSubtitles() {
+    // A download brings its own saved subtitles; add-on ones are added when
+    // there's internet.
+    const saved = playback.offlineId ? await downloadedSubtitles(playback.offlineId) : [];
     try {
-      subtitles = await fetchSubtitles(playback.type, playback.videoId);
+      subtitles = [...saved, ...(await fetchSubtitles(playback.type, playback.videoId))];
     } catch (_) {
-      subtitles = [];
+      subtitles = saved;
     }
     if (activeSubtitle) return;
     const entries = subtitleEntries();
@@ -1237,6 +1267,21 @@ export function renderPlayer() {
   }
 
   // --- Next episode -----------------------------------------------------------------
+  // With no internet, the next episode is the next one downloaded.
+  function offlineNext() {
+    if (!offline || playback.type !== "series") return;
+    const next = nextDownloadedAfter(getDownload(playback.offlineId) || playback);
+    if (!next) return;
+    nextVideo = {
+      id: next.videoId,
+      season: Number(next.season),
+      episode: Number(next.episode),
+      title: next.episodeTitle,
+      thumbnail: next.thumbnail
+    };
+    updateSession();
+  }
+
   async function loadMeta() {
     if (!playback.metaId) {
       loadSkipSegments();
@@ -1248,6 +1293,7 @@ export function renderPlayer() {
       meta = null;
     }
     if (!meta) {
+      offlineNext();
       loadSkipSegments();
       return;
     }
@@ -1371,7 +1417,16 @@ export function renderPlayer() {
   }
 
   function playNext() {
-    if (!nextVideo || !meta) return;
+    if (!nextVideo) return;
+    // Downloaded already: play it from this device.
+    const saved = downloadFor(nextVideo.id);
+    if (saved) {
+      clearInterval(nextTimer);
+      save(true);
+      startPlayback(offlinePlayback(saved), { replace: true });
+      return;
+    }
+    if (!meta) return;
     clearInterval(nextTimer);
     save(true);
     const context = {
@@ -1391,7 +1446,12 @@ export function renderPlayer() {
     if (!nextVideo || nextDismissed) return;
     const at = thresholdTime();
     // Start looking for sources a minute before the prompt.
-    if (!preloaded && pref("pb.preload", false) && video.currentTime >= at - 60) {
+    if (
+      !preloaded &&
+      pref("pb.preload", false) &&
+      !downloadFor(nextVideo.id) &&
+      video.currentTime >= at - 60
+    ) {
       preloaded = true;
       preloadStreams(playback.type, nextVideo.id);
     }
@@ -1573,6 +1633,11 @@ export function renderPlayer() {
   const started = () => video.readyState >= 1; // HAVE_METADATA
 
   function stuckActions(text) {
+    if (offline) {
+      fill(stuckBox, h("div.player-stuck-text", {}, text));
+      stuckBox.classList.remove("is-hidden");
+      return;
+    }
     fill(
       stuckBox,
       h("div.player-stuck-text", {}, text),
@@ -1657,7 +1722,7 @@ export function renderPlayer() {
   // itself, which can hold a debrid key.
   function report(stage, extra = {}) {
     // Off unless turned on in Settings: reports go to the relay's owner.
-    if (!pref("pb.streamRelay", true) || !pref("pb.reports", false)) return;
+    if (offline || !pref("pb.streamRelay", true) || !pref("pb.reports", false)) return;
     const base = String(pref("pb.streamRelayUrl", "") || DEFAULT_STREAM_RELAY).replace(/\/+$/, "");
     if (!/^https:\/\/[^\s/?#]+$/.test(base)) return;
     let host = "";
@@ -1716,7 +1781,76 @@ export function renderPlayer() {
     }
     return null;
   }
+  // A download saved on this device. MKVs are repackaged from the file, the
+  // same way as when streaming; other files play straight from it.
+  let offlineUrl = "";
+  async function loadOffline(startAt, { forceRemux = false } = {}) {
+    const seq = ++loadSeq;
+    const stale = () => closed || seq !== loadSeq;
+    stopRemux();
+    if (offlineUrl) URL.revokeObjectURL(offlineUrl);
+    offlineUrl = "";
+    remuxNote = "";
+    watchStart({ reason: "This download didn't start playing." });
+    setLoading("Opening your download…");
+    let file = null;
+    try {
+      file = await downloadedFile(playback.offlineId);
+    } catch (_) {
+      file = null;
+    }
+    if (stale()) return;
+    if (!file?.size) {
+      failing = true;
+      clearWatch();
+      showError(
+        "This download isn't on this iPad any more. iPadOS may have cleared it to make room."
+      );
+      return;
+    }
+    const entry = getDownload(playback.offlineId);
+    const isMkv = entry?.container ? entry.container === "mkv" : looksMkv(playback.url);
+    if ((forceRemux || isMkv) && remuxAvailable()) {
+      remuxTriedFor = playback.url;
+      clearTimeout(giveUpTimer);
+      clearTimeout(stallTimer);
+      setLoading("Preparing the video…");
+      try {
+        const handle = await openMkv(file);
+        if (stale()) {
+          handle.input.dispose?.();
+          return;
+        }
+        stopRemux();
+        remux = playMkv(handle, video, {
+          startAt,
+          audioId: preferredRemuxAudio(handle),
+          onError: (error) => {
+            remuxNote = `Stopped: ${errorText(error)}`;
+            if (seq === loadSeq) cantPlay("Repackaging this video stopped working.");
+          }
+        });
+        video.play().catch(() => {});
+        watchStart({ deadline: 45000, reason: "This download didn't start playing." });
+        renderToolbar();
+        return;
+      } catch (error) {
+        if (stale()) return;
+        remuxNote = errorText(error);
+        if (error?.kind === "unsupported" || forceRemux) {
+          cantPlay(error?.message || "This download can't play on this iPad.");
+          return;
+        }
+      }
+      watchStart({ reason: "This download didn't start playing." });
+    }
+    offlineUrl = URL.createObjectURL(file);
+    video.src = offlineUrl;
+    video.play().catch(() => {});
+  }
+
   async function loadSource(url, startAt = 0, { forceRemux = false } = {}) {
+    if (offline) return loadOffline(startAt, { forceRemux });
     // "Try again" or the repackager retry can start a load while another is
     // still opening the same link: only the newest one may go on.
     const seq = ++loadSeq;
@@ -1861,13 +1995,31 @@ export function renderPlayer() {
     failing = true;
     clearWatch();
     hideStuck();
-    if (await tryNextSource()) return;
+    if (!offline && (await tryNextSource())) return;
     showError(reason);
   }
 
   function showError(reason) {
     spinner.classList.remove("is-on");
     errorBox.classList.remove("is-hidden");
+    if (offline) {
+      fill(
+        errorBox,
+        h("div.player-error-title", {}, "This download won't play"),
+        h(
+          "div.player-error-text",
+          {},
+          `${reason || "Safari can't play this file."} Back online, you can download it again from another source.`
+        ),
+        h(
+          "div.player-error-actions",
+          {},
+          h("button.pill-button.is-ghost", { type: "button", onclick: () => back() }, "Close")
+        )
+      );
+      showControls(true);
+      return;
+    }
     fill(
       errorBox,
       h("div.player-error-title", {}, "This stream won't play here"),
@@ -2095,6 +2247,7 @@ export function renderPlayer() {
       closed = true;
       clearWatch();
       stopRemux();
+      if (offlineUrl) URL.revokeObjectURL(offlineUrl);
       // Clear the lock screen, unless the next episode's player already took it.
       if (session && (!session.metadata || session.metadata === ourMetadata)) {
         for (const name of sessionActions) setAction(name, null);

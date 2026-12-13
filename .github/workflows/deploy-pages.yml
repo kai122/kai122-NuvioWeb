@@ -72,6 +72,10 @@ jobs:
           # picks up the update on its next launch.
           sed -i "s/const VERSION = \"dev\";/const VERSION = \"${GITHUB_SHA::12}\";/" dist/app/sw.js
           grep -q "const VERSION = \"${GITHUB_SHA::12}\";" dist/app/sw.js
+          # Every file of the app, saved on install so it opens offline
+          # (for watching downloads on a flight).
+          node scripts/touch/sw-files.mjs dist/app
+          grep -q 'const FILES = \["' dist/app/sw.js
 
       - uses: actions/configure-pages@v5
 

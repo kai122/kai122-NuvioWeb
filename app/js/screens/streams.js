@@ -5,6 +5,7 @@ import { createStreamList, autoPick, choiceFor } from "../streamlist.js";
 import { store } from "../store.js";
 import { pref } from "../prefs.js";
 import { probeStream, describeCodec } from "../mkvprobe.js";
+import { openDownloadSheet } from "../downloads.js";
 
 const LINK_REUSE_MS = 48 * 3600 * 1000;
 
@@ -41,7 +42,7 @@ export function startPlayback(playback, { replace = false } = {}) {
       bingeGroup: playback.bingeGroup || ""
     });
   }
-  if (pref("pb.playerPref", "internal") === "external") {
+  if (pref("pb.playerPref", "internal") === "external" && !playback.offlineId) {
     openExternalSheet(playback.url, playback.name || "Play with");
     return;
   }
@@ -272,6 +273,7 @@ export function renderStreams() {
   };
   const list = createStreamList(context, {
     onPlay: play,
+    onDownload: (choice) => openDownloadSheet(context, choice),
     onExternal: (url, tryHere, needsPlayer) =>
       openExternalSheet(
         url,

@@ -8,6 +8,7 @@ const TABS = [
   { id: "home", label: "Home", icon: "home" },
   { id: "search", label: "Search", icon: "search" },
   { id: "library", label: "Library", icon: "library" },
+  { id: "downloads", label: "Downloads", icon: "download" },
   { id: "profile", label: "Profile", icon: "avatar" }
 ];
 

@@ -159,17 +159,22 @@ function mimeFor(videoCodec, audioCodec) {
 }
 
 // Opens the file and checks what's inside. Resolves to a handle for play().
+// `url` is a link, or a downloaded file (a Blob) saved on this device; a
+// downloaded MP4 that Safari won't open directly can go this way too.
 export async function openMkv(url, { timeoutMs = 20000 } = {}) {
   if (!remuxAvailable()) throw new RemuxError("unsupported", "This browser can't repackage MKVs.");
   const mb = await loadLib();
+  const local = typeof Blob !== "undefined" && url instanceof Blob;
   const input = new mb.Input({
-    source: new mb.UrlSource(url, {
-      parallelism: 2,
-      maxCacheSize: 48 * 1024 * 1024,
-      // Don't retry forever on a host that refuses us.
-      getRetryDelay: (attempts) => (attempts < 2 ? 1 : null)
-    }),
-    formats: [mb.MATROSKA]
+    source: local
+      ? new mb.BlobSource(url)
+      : new mb.UrlSource(url, {
+          parallelism: 2,
+          maxCacheSize: 48 * 1024 * 1024,
+          // Don't retry forever on a host that refuses us.
+          getRetryDelay: (attempts) => (attempts < 2 ? 1 : null)
+        }),
+    formats: local ? [mb.MATROSKA, mb.MP4, mb.QTFF] : [mb.MATROSKA]
   });
   let video;
   let audioTracks;
