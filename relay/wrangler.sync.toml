@@ -16,3 +16,14 @@ kv_namespaces = [
 NUVIO_BASE = "https://api.nuvio.tv"
 # Nuvio's public client key (the same one the app ships with). Not a secret.
 NUVIO_KEY = "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"
+
+# "Play on TV": one CastRoom per Nuvio account holds the stream the iPad sent
+# until a TV takes it (at most 120 s). The Workers free plan needs
+# SQLite-backed Durable Objects.
+[[durable_objects.bindings]]
+name = "CAST"
+class_name = "CastRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CastRoom"]
