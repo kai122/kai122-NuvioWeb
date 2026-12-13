@@ -37,7 +37,7 @@ function customPoster(item) {
   return missing ? "" : safeImageUrl(url);
 }
 
-export function posterCard(item, { width } = {}) {
+export function posterCard(item, { width, badge = "" } = {}) {
   const landscape = !!pref("poster.landscape", false);
   const withLogo = landscape && !!pref("poster.landscapeLogo", false);
   const custom = landscape ? "" : customPoster(item);
@@ -67,7 +67,8 @@ export function posterCard(item, { width } = {}) {
       {},
       image,
       h("span.poster-fallback", {}, item.name),
-      withLogo && item.logo ? img(item.logo, "poster-logo", "") : null
+      withLogo && item.logo ? img(item.logo, "poster-logo", "") : null,
+      badge ? h("span.poster-badge", {}, badge) : null
     ),
     h("div.poster-title", {}, item.name || ""),
     h("div.poster-year", {}, item.year || item.releaseInfo || "")

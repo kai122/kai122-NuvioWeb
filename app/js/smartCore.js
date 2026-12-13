@@ -93,6 +93,26 @@ export function addWatchTime(log, { metaId, at, seconds, title }) {
   return next;
 }
 
+// Adds up watch logs from several devices (the first one's title details
+// win when two have the same title).
+export function mergeLogs(logs) {
+  const out = emptyLog();
+  for (const log of logs || []) {
+    if (!log || log.v !== 1) continue;
+    for (const [day, bucket] of Object.entries(log.days || {})) {
+      const into = out.days[day] || (out.days[day] = { s: 0, t: {} });
+      into.s += Number(bucket?.s) || 0;
+      for (const [id, s] of Object.entries(bucket?.t || {}))
+        into.t[id] = (into.t[id] || 0) + (Number(s) || 0);
+    }
+    if (Array.isArray(log.hours))
+      for (let i = 0; i < 24; i += 1) out.hours[i] += Number(log.hours[i]) || 0;
+    for (const [id, title] of Object.entries(log.titles || {}))
+      if (!out.titles[id]?.n && title) out.titles[id] = title;
+  }
+  return out;
+}
+
 function sumDays(log, fromMs, toMs) {
   const from = localDay(fromMs);
   const to = localDay(toMs);

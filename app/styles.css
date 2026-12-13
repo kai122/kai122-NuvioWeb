@@ -243,6 +243,27 @@ img.is-broken {
   opacity: 0;
 }
 
+/* New-episode count on the Library tab */
+.tab-badge {
+  position: absolute;
+  top: 6px;
+  left: calc(50% + 4px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ff453a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+}
+.tabbar:not(.is-compact) .tab-badge {
+  left: 26px;
+}
+
 .tabbar.is-compact .tab {
   gap: 0;
 }
@@ -602,6 +623,25 @@ img.is-broken {
 
 .poster-frame {
   transition: transform var(--fast) var(--ease);
+}
+
+/* "New · S2 E5" on a saved show with a new episode */
+.poster-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #ff453a;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .poster-grid {
@@ -3371,6 +3411,15 @@ html.depth-on .episode-card::before {
 .episode-soon {
   color: var(--accent);
 }
+.episode-new {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ff453a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
 .episode-card.is-upcoming {
   opacity: 0.75;
 }
@@ -5023,6 +5072,12 @@ html.is-standalone body {
 }
 .download-row.is-failed .download-status {
   color: #ff8a8a;
+}
+.download-row .download-status.is-subs {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--text-2);
 }
 .download-bar {
   height: 4px;

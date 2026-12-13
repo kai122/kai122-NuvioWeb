@@ -1,0 +1,69 @@
+name: Deploy sync worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "relay/sync-worker.js"
+      - "relay/wrangler.sync.toml"
+      - ".github/workflows/deploy-sync.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-deploy
+  cancel-in-progress: false
+
+env:
+  SYNC_URL: https://nuvio-sync.nuvio-ff2c9472.workers.dev
+  APP_ORIGIN: https://kai122.github.io
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Check for the Cloudflare token
+        id: token
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN isn't set, so the sync worker wasn't deployed."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ok == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.ok == 'true'
+        with:
+          node-version: 22
+
+      - name: Deploy
+        if: steps.token.outputs.ok == 'true'
+        working-directory: relay
+        run: npx --yes wrangler@4 deploy --config wrangler.sync.toml
+
+      - name: Check the live worker
+        if: steps.token.outputs.ok == 'true'
+        run: |
+          sleep 10
+          health=$(curl -s -m 20 "$SYNC_URL/health" || true)
+          echo "health: $health"
+          [ "$health" = "ok" ] || { echo "::error::/health didn't return ok"; exit 1; }
+          # Requests from other sites are refused.
+          code=$(curl -s -o /dev/null -w "%{http_code}" -m 20 -X POST -H "Origin: https://example.com" "$SYNC_URL/sync" || true)
+          echo "foreign origin: $code"
+          [ "$code" = "403" ] || { echo "::error::a foreign site wasn't refused"; exit 1; }
+          # A made-up sign-in is checked with the Nuvio account server and
+          # refused (401). A 502 would mean that server couldn't be asked.
+          code=$(curl -s -o /tmp/answer -w "%{http_code}" -m 30 -X POST -H "Origin: $APP_ORIGIN" \
+            -H "Content-Type: application/json" -H "Authorization: Bearer not-a-real-token" \
+            -d '{"profile":1,"device":"deploy-check-0000"}' "$SYNC_URL/sync" || true)
+          echo "made-up sign-in: $code $(cat /tmp/answer)"
+          [ "$code" = "401" ] || { echo "::error::the sign-in check didn't work as expected"; exit 1; }

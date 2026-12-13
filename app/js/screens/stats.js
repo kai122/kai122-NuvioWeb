@@ -1,5 +1,5 @@
-// Stats: how much you watch, what, and when. Counted on this device from the
-// moment this screen shipped (the player adds the minutes as you watch).
+// Stats: how much you watch, what, and when. Counted by the player as you
+// watch, on each device; a Nuvio account's devices are added up (companionSync.js).
 import { h, icon, img, fill } from "../dom.js";
 import { store } from "../store.js";
 import { back } from "../router.js";
@@ -133,11 +133,7 @@ function body() {
       {},
       icon("chart", 28),
       h("div.empty-title", {}, "Nothing counted yet"),
-      h(
-        "div.empty-text",
-        {},
-        "Watch time counts from now on, on this device. Come back after a few episodes."
-      )
+      h("div.empty-text", {}, "Watch time counts from now on. Come back after a few episodes.")
     );
   const totalParts = summary.parts.reduce((a, p) => a + p.seconds, 0) || 1;
   return h(
@@ -180,7 +176,7 @@ function body() {
       ? h(
           "p.page-note",
           {},
-          `Counting since ${new Date(`${summary.trackingSince}T12:00:00`).toLocaleDateString()} on this device.`
+          `Counting since ${new Date(`${summary.trackingSince}T12:00:00`).toLocaleDateString()}. Signed in to your Nuvio account, your other devices count too.`
         )
       : null
   );

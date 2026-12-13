@@ -2,7 +2,7 @@ import "./prefs.js";
 import { h, prefersReducedMotion, fill } from "./dom.js";
 import { store } from "./store.js";
 import { navigate, onRoute, parseRoute } from "./router.js";
-import { createTabBar, setActiveTab, refreshTabAvatar } from "./tabbar.js";
+import { createTabBar, setActiveTab, refreshTabAvatar, setTabBadge } from "./tabbar.js";
 import { renderHome } from "./screens/home.js";
 import { renderDiscover } from "./screens/discover.js";
 import { renderLibrary } from "./screens/library.js";
@@ -24,6 +24,8 @@ import { setupAppMode } from "./install.js";
 import { syncPushShows } from "./services/push.js";
 import { runAutoLibrary } from "./smart.js";
 import { renderStats } from "./screens/stats.js";
+import { refreshEpisodeNews, newEpisodeList } from "./episodeNews.js";
+import { pullCompanion } from "./services/companionSync.js";
 
 const TAB_ROUTES = new Set(["home", "search", "library", "downloads", "profile"]);
 const view = h("main.view");
@@ -114,6 +116,7 @@ function show(route, direction) {
     fill(view, screen.el);
     document.body.dataset.route = route.name;
     setActiveTab(route.name, TAB_ROUTES.has(route.name));
+    updateNewsBadge();
     screen.onShow?.();
     const y = direction === "back" ? scrollByKey.get(key) || 0 : 0;
     window.scrollTo(0, y);
@@ -231,6 +234,9 @@ async function boot() {
 function refreshFromAccount() {
   if (!account()) return;
   downloadAccount()
+    // Stats, hidden Continue Watching cards and seen episodes from the other
+    // devices (what the Nuvio account doesn't keep).
+    .then(() => pullCompanion().catch(() => {}))
     .then(() => runAutoLibrary().catch(() => {}))
     .then(() => {
       homeScreen?.destroy?.();
@@ -259,10 +265,40 @@ function runLaunchTasks() {
   if (parseRoute().name !== "play") setTimeout(offerResume, 600);
   // Signed in to Nuvio: refresh from the account once per launch.
   if (account()) setTimeout(refreshFromAccount, 1500);
-  setTimeout(() => checkReleaseAlerts(), 3000);
+  setTimeout(() => {
+    refreshEpisodeNews().catch(() => {});
+    checkReleaseAlerts();
+  }, 3000);
   if (!account()) setTimeout(() => runAutoLibrary().catch(() => {}), 4000);
   syncPushShows({ delay: 8000 });
 }
+
+// "New episode" count on the Library tab.
+function updateNewsBadge() {
+  setTabBadge("library", store.activeProfileId ? newEpisodeList().length : 0);
+}
+window.addEventListener("nuvio:news", updateNewsBadge);
+window.addEventListener("nuvio:pref", (event) => {
+  if (event.detail?.key !== "lib.newBadges") return;
+  if (event.detail.value) refreshEpisodeNews().catch(() => {});
+  updateNewsBadge();
+});
+// A show saved or an episode watched: update the badge, and look up shows
+// that were just added.
+let newsTimer = null;
+window.addEventListener("nuvio:data", (event) => {
+  const kind = event.detail?.kind;
+  if (kind !== "library" && kind !== "watched") return;
+  clearTimeout(newsTimer);
+  newsTimer = setTimeout(() => {
+    updateNewsBadge();
+    if (kind === "library" && launchTasksDone) refreshEpisodeNews().catch(() => {});
+  }, 1500);
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !launchTasksDone || !store.activeProfileId) return;
+  refreshEpisodeNews().catch(() => {});
+});
 
 // Tapping a notification while the app is open: go to that show.
 navigator.serviceWorker?.addEventListener("message", (event) => {

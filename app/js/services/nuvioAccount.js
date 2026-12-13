@@ -99,6 +99,15 @@ async function refresh() {
   return next;
 }
 
+// For the companion sync (companionSync.js): the current access token, and
+// a fresh one after the sync server said it had expired.
+export function accessToken() {
+  return account()?.accessToken || "";
+}
+export async function renewAccessToken() {
+  return (await refresh()).accessToken;
+}
+
 // Authenticated call with one token refresh on 401.
 async function authed(path, options = {}) {
   let a = account();
@@ -575,7 +584,7 @@ async function downloadAll() {
 //   downloaded completely this session.
 const MIN_PROGRESS_SYNC_MS = 60000;
 
-function clientId() {
+export function clientId() {
   try {
     let id = localStorage.getItem("nuvioTouch.clientId");
     if (!/^[A-Za-z0-9_-]{16,96}$/.test(id || "")) {

@@ -3,22 +3,10 @@
 // while it's closed, so this runs at launch.
 import { pref } from "../prefs.js";
 import { store } from "../store.js";
-import { fetchMeta } from "../addons.js";
+import { refreshEpisodeNews, newsCache } from "../episodeNews.js";
 import { toast } from "../sheet.js";
 
 const MAX_SHOWS = 25;
-
-function latestReleased(meta) {
-  const now = Date.now();
-  let best = null;
-  for (const v of meta.videos || []) {
-    const t = new Date(v.released || v.firstAired || "").getTime();
-    if (!Number.isFinite(t) || t > now || !(Number(v.season) > 0)) continue;
-    if (!best || t > best.t)
-      best = { t, id: v.id, season: v.season, episode: v.episode ?? v.number };
-  }
-  return best;
-}
 
 export async function checkReleaseAlerts() {
   if (!pref("notif.episodes", false)) return;
@@ -27,19 +15,17 @@ export async function checkReleaseAlerts() {
     .filter((item) => item.type === "series")
     .slice(0, MAX_SHOWS);
   if (!shows.length) return;
+  // The same lookups as the "New episode" badges (episodeNews.js).
+  await refreshEpisodeNews().catch(() => []);
+  const cache = newsCache();
   const seen = store.seenEpisodes();
   const fresh = [];
   for (const show of shows) {
-    try {
-      const meta = await fetchMeta("series", show.id);
-      const latest = meta && latestReleased(meta);
-      if (!latest) continue;
-      const before = seen[show.id];
-      if (before && before !== latest.id) fresh.push({ name: show.name, ...latest });
-      seen[show.id] = latest.id;
-    } catch (_) {
-      /* skip this show */
-    }
+    const latest = cache[show.id];
+    if (!latest?.id) continue;
+    const before = seen[show.id];
+    if (before && before !== latest.id) fresh.push({ name: show.name, ...latest });
+    seen[show.id] = latest.id;
   }
   store.saveSeenEpisodes(seen);
   if (!fresh.length) return;
