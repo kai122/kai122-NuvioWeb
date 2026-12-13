@@ -27,6 +27,7 @@ import { runAutoLibrary } from "./smart.js";
 import { renderStats } from "./screens/stats.js";
 import { refreshEpisodeNews, newEpisodeList } from "./episodeNews.js";
 import { pullCompanion } from "./services/companionSync.js";
+import { startCastReceiver } from "./services/cast.js";
 import { watchViewport } from "./viewport.js";
 
 watchViewport();
@@ -275,6 +276,8 @@ function runLaunchTasks() {
   }, 3000);
   if (!account()) setTimeout(() => runAutoLibrary().catch(() => {}), 4000);
   syncPushShows({ delay: 8000 });
+  // On the TV: play what the iPad sends with Play on TV.
+  startCastReceiver();
 }
 
 // "New episode" count on the Library tab.

@@ -15,20 +15,16 @@
 // every ten minutes, and right away when the app is closed or hidden.
 import { store } from "../store.js";
 import { pref } from "../prefs.js";
-import { account, accessToken, renewAccessToken, clientId, CLOUD_PREFIX } from "./nuvioAccount.js";
+import { account, accessToken, renewAccessToken, clientId } from "./nuvioAccount.js";
 import { laterTimes, joinLists, otherLogs } from "../companionCore.js";
 import { statsEnabled } from "../smart.js";
+import { profileIndex, SYNC_BASE } from "../castCore.js";
 
-const SYNC_URL = "https://nuvio-sync.nuvio-ff2c9472.workers.dev/sync";
+const SYNC_URL = `${SYNC_BASE}/sync`;
 const PUSH_DELAY_MS = 2 * 60 * 1000;
 const MIN_GAP_MS = 10 * 60 * 1000;
 
 export const companionStatus = { lastSync: 0, lastError: "" };
-
-const indexOf = (profileId) => {
-  const m = /^nuvio-(\d+)$/.exec(String(profileId || ""));
-  return m && String(profileId).startsWith(CLOUD_PREFIX) ? Number(m[1]) : 0;
-};
 
 const enabled = () => !!account() && !!pref("nuvio.upload", true) && navigator.onLine !== false;
 
@@ -36,12 +32,12 @@ function cloudProfiles() {
   return store
     .profiles()
     .map((p) => p.id)
-    .filter((id) => indexOf(id) > 0);
+    .filter((id) => profileIndex(id) > 0);
 }
 
 function payload(profileId) {
   return {
-    profile: indexOf(profileId),
+    profile: profileIndex(profileId),
     device: clientId(),
     log: statsEnabled() ? store.readForProfile(profileId, "watchLog", null) : null,
     cwHidden: store.readForProfile(profileId, "cwHidden", {}) || {},
@@ -132,7 +128,7 @@ function pushDirty(options) {
 
 window.addEventListener("nuvio:local", (event) => {
   const profileId = event.detail?.profileId;
-  if (!indexOf(profileId) || !enabled()) return;
+  if (!profileIndex(profileId) || !enabled()) return;
   dirty.add(profileId);
   if (timer) return;
   const wait = Math.max(PUSH_DELAY_MS, lastPush + MIN_GAP_MS - Date.now());
