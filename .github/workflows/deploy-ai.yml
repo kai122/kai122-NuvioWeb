@@ -65,4 +65,5 @@ jobs:
             -d '{"likes":[{"t":"Severance","k":"tv","y":"2022"},{"t":"Dark","k":"tv","y":"2017"}]}' \
             "$AI_URL/picks" || true)
           echo "picks: $answer"
+          if echo "$answer" | grep -q "isn't connected"; then echo "::error::a binding is missing"; exit 1; fi
           echo "$answer" | grep -q '"title"' || echo "::warning::The model didn't return picks. The app falls back to TMDB suggestions."

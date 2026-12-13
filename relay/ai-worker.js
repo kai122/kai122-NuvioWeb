@@ -190,7 +190,18 @@ export function parsePicks(response) {
       data = null;
     }
   }
-  const list = Array.isArray(data?.picks) ? data.picks : Array.isArray(data) ? data : [];
+  let list = Array.isArray(data?.picks) ? data.picks : Array.isArray(data) ? data : [];
+  // A cut-off answer still holds whole {"title": ...} objects: keep those.
+  if (!list.length && typeof response === "string")
+    list = (response.match(/\{[^{}]*"title"[^{}]*\}/g) || [])
+      .map((chunk) => {
+        try {
+          return JSON.parse(chunk);
+        } catch (_) {
+          return null;
+        }
+      })
+      .filter(Boolean);
   const seen = new Set();
   return list
     .map((p) => ({
@@ -215,7 +226,6 @@ function today() {
 // Counts the request against today's limit. Returns false when it's used up.
 async function takeFromBudget(env) {
   const limit = Number(env.DAILY_LIMIT) || DEFAULT_DAILY_LIMIT;
-  if (!env.USAGE) return true;
   const key = `ai-count:${today()}`;
   const used = Number(await env.USAGE.get(key)) || 0;
   if (used >= limit) return false;
@@ -243,6 +253,9 @@ export default {
     if (url.pathname !== "/picks" && url.pathname !== "/summary")
       return json({ error: "Not found." }, 404, origin);
     if (!env.AI) return json({ error: "Workers AI isn't connected to this worker." }, 503, origin);
+    // No counter means no daily cap, so refuse rather than risk the allowance.
+    if (!env.USAGE)
+      return json({ error: "The usage counter isn't connected to this worker." }, 503, origin);
 
     const ip = request.headers.get("CF-Connecting-IP") || "?";
     if (overBrake(ip))
@@ -270,7 +283,19 @@ export default {
           temperature: 0.7,
           response_format: { type: "json_schema", json_schema: PICKS_SCHEMA }
         });
-        return json({ picks: parsePicks(answer) }, 200, origin);
+        const picks = parsePicks(answer);
+        // When nothing could be read, say what came back (the model's own
+        // text, no user data) so the deploy check can show why.
+        if (!picks.length)
+          return json(
+            {
+              picks,
+              unread: clean(typeof answer === "string" ? answer : JSON.stringify(answer), 300)
+            },
+            200,
+            origin
+          );
+        return json({ picks }, 200, origin);
       }
       const answer = await runModel(env, summaryMessages(input), {
         max_tokens: 140,
