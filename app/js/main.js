@@ -26,6 +26,9 @@ import { runAutoLibrary } from "./smart.js";
 import { renderStats } from "./screens/stats.js";
 import { refreshEpisodeNews, newEpisodeList } from "./episodeNews.js";
 import { pullCompanion } from "./services/companionSync.js";
+import { watchViewport } from "./viewport.js";
+
+watchViewport();
 
 const TAB_ROUTES = new Set(["home", "search", "library", "downloads", "profile"]);
 const view = h("main.view");
@@ -63,7 +66,7 @@ function build(route) {
     case "library":
       return renderLibrary();
     case "downloads":
-      return renderDownloads();
+      return renderDownloads(route.params);
     case "stats":
       return renderStats();
     case "profile":

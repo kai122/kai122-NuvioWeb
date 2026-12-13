@@ -1,8 +1,11 @@
 // Downloads: films and episodes saved on this device, to watch with no
 // internet. Works offline (the app itself is kept by the service worker).
+// The tab shows one card per show (or film); a show's card opens its
+// episodes, grouped by season, where a finished episode plays on a tap.
 import { h, icon, img, fill } from "../dom.js";
+import { navigate, back } from "../router.js";
 import { pageHeader, emptyState } from "../components.js";
-import { openSheet, toast } from "../sheet.js";
+import { openSheet, optionList, toast } from "../sheet.js";
 import { startPlayback } from "./streams.js";
 import { isStandalone } from "../install.js";
 import {
@@ -19,6 +22,7 @@ import {
   formatBytes,
   refreshDownloadSubtitles
 } from "../downloads.js";
+import { groupDownloads, groupProgress } from "../downloadsCore.js";
 
 // "Subtitles: English, French" under a finished download.
 function subtitleLine(entry) {
@@ -105,89 +109,435 @@ function confirmDelete(entry) {
 }
 
 function titleOf(entry) {
-  return entry.season != null && entry.season !== ""
+  return isEpisode(entry)
     ? `${entry.name} · S${entry.season} E${entry.episode}`
     : entry.name || "Video";
 }
 
-function row(entry) {
-  const isEpisode = entry.season != null && entry.season !== "";
-  const art = entry.thumbnail && isEpisode ? entry.thumbnail : entry.poster;
-  const done = entry.status === "done";
-  const running = entry.status === "downloading" || entry.status === "queued";
-  const actionButton = (name, labelText, onClick, cls = "") =>
-    h(
-      `button.download-action${cls}`,
-      { type: "button", "aria-label": labelText, onclick: onClick },
-      icon(name, 22)
-    );
-  const play = () => startPlayback(offlinePlayback(entry));
+function isEpisode(entry) {
+  return entry.season != null && entry.season !== "";
+}
+
+const isRunning = (entry) => entry.status === "downloading" || entry.status === "queued";
+
+function sizeOf(entry) {
+  return entry.status === "done" ? entry.total || entry.received || 0 : entry.received || 0;
+}
+
+function play(entry) {
+  startPlayback(offlinePlayback(entry));
+}
+
+function actionButton(name, labelText, onClick, cls = "") {
   return h(
-    "div.download-row",
-    { class: `is-${entry.status}` },
+    `button.download-action${cls}`,
+    {
+      type: "button",
+      "aria-label": labelText,
+      onclick: (event) => {
+        event.stopPropagation();
+        onClick();
+      }
+    },
+    icon(name, 22)
+  );
+}
+
+// --- Cards: one per show or film ----------------------------------------------
+
+// "3 episodes · 1.9 GB" under a card, or the film's year and size.
+function cardLine(group) {
+  const size = group.items.reduce((sum, e) => sum + sizeOf(e), 0);
+  const first = group.items[0];
+  const lead = group.isShow
+    ? `${group.items.length} episode${group.items.length === 1 ? "" : "s"}`
+    : first.year || "Film";
+  return size ? `${lead} · ${formatBytes(size)}` : lead;
+}
+
+// The badge over the poster while something in the group isn't finished.
+function cardBadge(group) {
+  const progress = groupProgress(group.items);
+  if (!progress.pending) return "";
+  if (progress.downloading) return `Downloading ${Math.floor(progress.ratio * 100)}%`;
+  if (progress.failed) return "Stopped";
+  if (progress.queued) return "Waiting";
+  return "Paused";
+}
+
+function openGroup(group) {
+  const only = group.items[0];
+  // A finished film plays straight away; anything else opens its own page.
+  if (!group.isShow && group.items.length === 1 && only.status === "done") return play(only);
+  navigate(`downloads/${encodeURIComponent(group.key)}`);
+}
+
+function confirmDeleteGroup(group) {
+  const size = group.items.reduce((sum, e) => sum + (e.received || 0), 0);
+  const what = group.isShow
+    ? `all ${group.items.length} downloaded episode${group.items.length === 1 ? "" : "s"} of ${group.name}`
+    : group.name;
+  const sheet = openSheet({
+    title: group.isShow ? "Delete this show's downloads?" : "Delete this download?",
+    content: h(
+      "div.form",
+      {},
+      h(
+        "p.form-hint",
+        {},
+        `This deletes ${what}${size ? ` and frees ${formatBytes(size)}` : ""}. You can download again when you're online.`
+      ),
+      h(
+        "div.form-actions",
+        {},
+        h("button.pill-button", { type: "button", onclick: () => sheet.close() }, "Keep"),
+        h(
+          "button.play-button.is-danger",
+          {
+            type: "button",
+            onclick: () => {
+              sheet.close();
+              group.items.forEach((e) => removeDownload(e.id));
+            }
+          },
+          "Delete"
+        )
+      )
+    )
+  });
+}
+
+function groupOptions(group) {
+  const unfinished = group.items.filter((e) => e.status !== "done");
+  const options = [];
+  if (group.isShow || group.items.length > 1)
+    options.push({ value: "open", label: group.isShow ? "See episodes" : "Open" });
+  const firstDone = group.items.find((e) => e.status === "done");
+  if (firstDone)
+    options.push({ value: "play", label: group.isShow ? "Play first ready episode" : "Play" });
+  if (unfinished.some(isRunning)) options.push({ value: "pause", label: "Pause downloads" });
+  if (unfinished.some((e) => e.status === "paused" || e.status === "failed"))
+    options.push({ value: "resume", label: "Resume downloads" });
+  options.push({
+    value: "delete",
+    label: group.isShow ? "Delete all episodes" : "Delete download"
+  });
+  const sheet = openSheet({
+    title: group.name,
+    content: optionList(options, {
+      onSelect: (value) => {
+        sheet.close();
+        if (value === "open") navigate(`downloads/${encodeURIComponent(group.key)}`);
+        else if (value === "play") play(firstDone);
+        else if (value === "pause")
+          unfinished.filter(isRunning).forEach((e) => pauseDownload(e.id));
+        else if (value === "resume")
+          unfinished
+            .filter((e) => e.status === "paused" || e.status === "failed")
+            .forEach((e) => resumeDownload(e.id));
+        else if (value === "delete") confirmDeleteGroup(group);
+      }
+    })
+  });
+}
+
+function downloadCard(group) {
+  const first = group.items[0];
+  const badge = h("span.poster-badge.download-badge");
+  const bar = h("span.download-card-bar", {}, h("span.download-card-fill"));
+  const line = h("div.poster-year");
+  const card = h(
+    "div.poster-card.download-card",
+    {},
     h(
-      "button.download-art",
+      "button.download-card-open",
+      { type: "button", "aria-label": group.name, onclick: () => openGroup(group) },
+      h(
+        "span.poster-frame",
+        {},
+        first.poster ? img(first.poster, "poster-img", "") : null,
+        h("span.poster-fallback", {}, group.name),
+        badge,
+        bar,
+        !group.isShow && first.status === "done"
+          ? h("span.download-card-play", {}, icon("play", 22))
+          : null
+      ),
+      h("span.poster-title", {}, group.name),
+      line
+    ),
+    h(
+      "button.download-card-more",
       {
         type: "button",
-        class: isEpisode && entry.thumbnail ? "is-wide" : "",
-        "aria-label": done ? `Play ${titleOf(entry)}` : titleOf(entry),
-        onclick: done ? play : null
+        "aria-label": `Options for ${group.name}`,
+        onclick: () => groupOptions(group)
       },
+      icon("more", 18)
+    )
+  );
+  const update = (next) => {
+    const text = cardBadge(next);
+    badge.textContent = text;
+    badge.hidden = !text;
+    badge.classList.toggle("is-busy", text.startsWith("Downloading") || text === "Waiting");
+    const progress = groupProgress(next.items);
+    bar.hidden = !progress.pending;
+    bar.firstChild.style.width = `${progress.ratio * 100}%`;
+    line.textContent = cardLine(next);
+    group = next;
+  };
+  update(group);
+  return { el: card, update };
+}
+
+// --- One show's (or film's) page ----------------------------------------------
+
+function episodeRow(entry) {
+  const status = h("div.download-status");
+  const subs = h("div.download-status.is-subs");
+  const barFill = h("div.download-bar-fill");
+  const bar = h("div.download-bar", {}, barFill);
+  const actions = h("div.download-actions");
+  const name = isEpisode(entry)
+    ? `${entry.episode}. ${entry.episodeTitle || `Episode ${entry.episode}`}`
+    : entry.name || "Video";
+  const art = (isEpisode(entry) && entry.thumbnail) || entry.background || entry.poster;
+  const rowEl = h(
+    "div.download-row",
+    {
+      role: "button",
+      tabindex: "0",
+      onclick: () => entry.status === "done" && play(entry),
+      onkeydown: (event) => {
+        if ((event.key === "Enter" || event.key === " ") && entry.status === "done") {
+          event.preventDefault();
+          play(entry);
+        }
+      }
+    },
+    h(
+      "span.download-art.is-wide",
+      {},
       art ? img(art, "download-art-img", "") : icon("movie", 28),
-      done ? h("span.download-art-play", {}, icon("play", 22)) : null
+      h("span.download-art-play", {}, icon("play", 22))
     ),
-    h(
-      "div.download-copy",
-      {},
-      h("div.download-title", {}, entry.name || "Video"),
-      isEpisode
-        ? h(
-            "div.download-sub",
-            {},
-            `S${entry.season} E${entry.episode}${entry.episodeTitle ? ` · ${entry.episodeTitle}` : ""}`
-          )
-        : entry.year
-          ? h("div.download-sub", {}, String(entry.year))
-          : null,
-      h("div.download-status", {}, statusText(entry)),
-      subtitleLine(entry)
-        ? h("div.download-status.is-subs", {}, icon("cc", 14), subtitleLine(entry))
-        : null,
-      done
-        ? null
-        : h(
-            "div.download-bar",
-            {},
-            h("div.download-bar-fill", { style: { width: `${progressRatio(entry) * 100}%` } })
-          )
-    ),
-    h(
-      "div.download-actions",
-      {},
-      done ? actionButton("play", "Play", play, ".is-primary") : null,
+    h("div.download-copy", {}, h("div.download-title", {}, name), status, subs, bar),
+    actions
+  );
+  const update = (next) => {
+    entry = next;
+    const done = entry.status === "done";
+    rowEl.className = `download-row is-${entry.status}`;
+    rowEl.setAttribute("aria-label", done ? `Play ${titleOf(entry)}` : titleOf(entry));
+    status.textContent = statusText(entry);
+    const subLine = subtitleLine(entry);
+    fill(subs, subLine ? [icon("cc", 14), subLine] : null);
+    subs.hidden = !subLine;
+    bar.hidden = done;
+    barFill.style.width = `${progressRatio(entry) * 100}%`;
+  };
+  // Buttons change only with the status; rebuilt then (not on every tick).
+  let shownStatus = "";
+  const updateAll = (next) => {
+    update(next);
+    if (shownStatus === entry.status) return;
+    shownStatus = entry.status;
+    const done = entry.status === "done";
+    fillActions(
+      actions,
+      done ? actionButton("play", "Play", () => play(entry), ".is-primary") : null,
       done ? actionButton("cc", "Subtitles", () => openSubtitlesSheet(entry)) : null,
-      running ? actionButton("pause", "Pause", () => pauseDownload(entry.id)) : null,
+      isRunning(entry) ? actionButton("pause", "Pause", () => pauseDownload(entry.id)) : null,
       entry.status === "paused" || entry.status === "failed"
         ? actionButton("refresh", "Resume", () => resumeDownload(entry.id))
         : null,
       actionButton("trash", "Delete", () => confirmDelete(entry))
-    )
-  );
+    );
+  };
+  updateAll(entry);
+  return { el: rowEl, update: updateAll };
 }
 
-export function renderDownloads() {
+function fillActions(el, ...children) {
+  fill(el, children.filter(Boolean));
+}
+
+function groupPage(key) {
+  const back_ = h(
+    "button.round-button.glass.page-back",
+    { type: "button", "aria-label": "Back", onclick: () => back("downloads") },
+    icon("back", 26)
+  );
+  const poster = h("div.downloads-show-poster");
+  const title = h("h1.page-title.downloads-show-title");
+  const line = h("p.downloads-show-line");
+  const buttons = h("div.downloads-show-actions");
+  const seasons = h("div.downloads-seasons");
+  const el = h(
+    "div.screen.screen-downloads.is-show",
+    {},
+    back_,
+    h(
+      "header.downloads-show-head",
+      {},
+      poster,
+      h("div.downloads-show-copy", {}, title, line),
+      buttons
+    ),
+    seasons
+  );
+  let shape = "";
+  let rows = new Map();
+
+  function draw() {
+    const group = groupDownloads(downloads()).find((g) => g.key === key);
+    if (!group) {
+      // Everything here was deleted: back to the list.
+      if (shape !== "gone") {
+        shape = "gone";
+        fill(
+          seasons,
+          emptyState("Nothing downloaded here", "These downloads were deleted.", "download")
+        );
+        setTimeout(() => back("downloads"), 600);
+      }
+      return;
+    }
+    const nextShape = group.items.map((e) => e.id).join("|");
+    title.textContent = group.name;
+    const progress = groupProgress(group.items);
+    const size = group.items.reduce((sum, e) => sum + sizeOf(e), 0);
+    const readyCount = group.items.filter((e) => e.status === "done").length;
+    const parts = [];
+    if (group.isShow)
+      parts.push(
+        readyCount === group.items.length
+          ? `${readyCount} episode${readyCount === 1 ? "" : "s"} ready`
+          : `${readyCount} of ${group.items.length} episodes ready`
+      );
+    if (size) parts.push(`${formatBytes(size)} on this device`);
+    if (progress.downloading) parts.push(`downloading ${Math.floor(progress.ratio * 100)}%`);
+    line.textContent = parts.join(" · ");
+    const firstReady = group.items.find((e) => e.status === "done");
+    const pausable = group.items.filter(isRunning);
+    const resumable = group.items.filter((e) => e.status === "paused" || e.status === "failed");
+    const buttonsKey = [
+      firstReady?.id,
+      pausable.length > 1,
+      resumable.length > 1,
+      group.items.length
+    ].join();
+    if (buttons.dataset.key !== buttonsKey) {
+      buttons.dataset.key = buttonsKey;
+      fill(
+        buttons,
+        firstReady
+          ? h(
+              "button.pill-button",
+              { type: "button", onclick: () => play(firstReady) },
+              icon("play", 18),
+              isEpisode(firstReady) ? `Play S${firstReady.season} E${firstReady.episode}` : "Play"
+            )
+          : null,
+        pausable.length > 1
+          ? h(
+              "button.pill-button.is-ghost",
+              {
+                type: "button",
+                onclick: () =>
+                  downloads()
+                    .filter((e) => (e.metaId || e.id) === key && isRunning(e))
+                    .forEach((e) => pauseDownload(e.id))
+              },
+              icon("pause", 18),
+              "Pause all"
+            )
+          : null,
+        resumable.length > 1
+          ? h(
+              "button.pill-button.is-ghost",
+              {
+                type: "button",
+                onclick: () =>
+                  downloads()
+                    .filter(
+                      (e) =>
+                        (e.metaId || e.id) === key &&
+                        (e.status === "paused" || e.status === "failed")
+                    )
+                    .forEach((e) => resumeDownload(e.id))
+              },
+              icon("refresh", 18),
+              "Resume all"
+            )
+          : null,
+        h(
+          "button.pill-button.is-ghost.is-danger",
+          { type: "button", onclick: () => confirmDeleteGroup(group) },
+          icon("trash", 18),
+          group.isShow ? "Delete all" : "Delete"
+        )
+      );
+    }
+    if (nextShape !== shape) {
+      shape = nextShape;
+      const first = group.items[0];
+      fill(poster, first.poster ? img(first.poster, "downloads-show-img", "") : icon("movie", 32));
+      rows = new Map();
+      const bySeason = new Map();
+      for (const entry of group.items) {
+        const s = isEpisode(entry) ? Number(entry.season) : null;
+        if (!bySeason.has(s)) bySeason.set(s, []);
+        bySeason.get(s).push(entry);
+      }
+      fill(
+        seasons,
+        [...bySeason].map(([season, list]) =>
+          h(
+            "section.downloads-season",
+            {},
+            season == null
+              ? null
+              : h("h2.downloads-season-title", {}, season === 0 ? "Specials" : `Season ${season}`),
+            h(
+              "div.downloads-list",
+              {},
+              list.map((entry) => {
+                const r = episodeRow(entry);
+                rows.set(entry.id, r);
+                return r.el;
+              })
+            )
+          )
+        )
+      );
+    } else {
+      for (const entry of group.items) rows.get(entry.id)?.update(entry);
+    }
+  }
+  return { el, draw };
+}
+
+// --- The Downloads tab -------------------------------------------------------
+
+function listPage() {
   const storageLine = h("p.downloads-storage");
+  // Notes that stop downloads go above the cards; the rest go under them.
   const notes = h("div.downloads-notes");
-  const content = h("div.downloads-list");
-  const root = h(
+  const footNotes = h("div.downloads-notes.is-foot");
+  const content = h("div.downloads-content");
+  const el = h(
     "div.screen.screen-downloads",
     {},
     pageHeader("Downloads"),
     storageLine,
     notes,
-    content
+    content,
+    footNotes
   );
-  let frame = 0;
+  let shape = null;
+  let cards = new Map();
 
   async function drawStorage() {
     const info = await storageInfo();
@@ -196,7 +546,7 @@ export function renderDownloads() {
     if (info.quota) parts.push(`${formatBytes(info.free)} free for Nuvio`);
     storageLine.textContent = parts.join(" · ");
     const items = downloads();
-    const running = items.some((e) => e.status === "downloading" || e.status === "queued");
+    const running = items.some(isRunning);
     fill(
       notes,
       !downloadsSupported()
@@ -208,7 +558,10 @@ export function renderDownloads() {
             {},
             "Download from the Nuvio app on your Home Screen. Safari and the Home Screen app keep separate storage, so downloads made here won't show there."
           )
-        : null,
+        : null
+    );
+    fill(
+      footNotes,
       running
         ? h(
             "p.downloads-note",
@@ -227,11 +580,26 @@ export function renderDownloads() {
   }
 
   function draw() {
-    const items = downloads();
+    const groups = groupDownloads(downloads());
+    const nextShape = groups.map((g) => `${g.key}:${g.items.length}`).join("|");
+    if (nextShape === shape) {
+      for (const group of groups) cards.get(group.key)?.update(group);
+      return;
+    }
+    shape = nextShape;
+    cards = new Map();
     fill(
       content,
-      items.length
-        ? items.map(row)
+      groups.length
+        ? h(
+            "div.poster-grid.downloads-grid",
+            {},
+            groups.map((group) => {
+              const card = downloadCard(group);
+              cards.set(group.key, card);
+              return card.el;
+            })
+          )
         : emptyState(
             "No downloads yet",
             "Pick a film or episode, then tap the download button next to a source. Downloads play here without internet.",
@@ -239,28 +607,36 @@ export function renderDownloads() {
           )
     );
   }
+  return { el, draw, drawStorage };
+}
+
+export function renderDownloads(params = []) {
+  const key = params[0] ? String(params[0]) : "";
+  const page = key ? groupPage(key) : listPage();
+  let frame = 0;
 
   // Progress arrives a few times a second: redraw at most once per frame.
   const onChange = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      draw();
+      page.draw();
     });
   };
   let storageTimer = null;
   const onAnyChange = () => {
     onChange();
+    if (!page.drawStorage) return;
     clearTimeout(storageTimer);
-    storageTimer = setTimeout(drawStorage, 1500);
+    storageTimer = setTimeout(page.drawStorage, 1500);
   };
   window.addEventListener("nuvio:downloads", onAnyChange);
 
   return {
-    el: root,
+    el: page.el,
     onShow() {
-      draw();
-      drawStorage();
+      page.draw();
+      page.drawStorage?.();
     },
     destroy() {
       window.removeEventListener("nuvio:downloads", onAnyChange);

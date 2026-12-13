@@ -29,7 +29,7 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  min-height: 100dvh;
+  min-height: var(--app-h, 100dvh);
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
@@ -86,12 +86,12 @@ img.is-broken {
 
 .view {
   min-height: 100vh;
-  min-height: 100dvh;
+  min-height: var(--app-h, 100dvh);
 }
 
 .screen {
   min-height: 100vh;
-  min-height: 100dvh;
+  min-height: var(--app-h, 100dvh);
   padding-bottom: calc(120px + var(--safe-bottom));
 }
 
@@ -159,19 +159,21 @@ img.is-broken {
 }
 
 /* --- Tab bar: 636x50 expanded, 263x47 compact, 28pt above the bottom ------- */
+/* Placed from the top with the measured window height (viewport.js): on iPad a
+   bar pinned with "bottom" can stay where a resized window used to end. */
 .tabbar {
   position: fixed;
-  left: 50%;
-  bottom: calc(10px + var(--safe-bottom));
+  top: calc(var(--app-h, 100dvh) - 10px - var(--safe-bottom));
+  left: calc(var(--app-w, 100vw) / 2);
   z-index: 50;
   display: flex;
   align-items: center;
   width: 636px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(var(--app-w, 100vw) - 32px);
   height: 50px;
   padding: 3px;
   border-radius: 999px;
-  transform: translateX(-50%);
+  transform: translate(-50%, -100%);
   transition:
     width 320ms var(--ease),
     height 320ms var(--ease),
@@ -187,7 +189,7 @@ img.is-broken {
   display: flex !important;
   opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, 24px);
+  transform: translate(-50%, calc(-100% + 24px));
 }
 
 .tabbar.is-compact {
@@ -963,7 +965,10 @@ img.is-broken {
 
 .detail-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: var(--app-w, 100%);
+  height: var(--app-h, 100%);
   z-index: 0;
   background: #0c0c0d;
 }
@@ -1123,7 +1128,7 @@ img.is-broken {
   justify-content: center;
   gap: 10px;
   width: 364px;
-  max-width: calc(100vw - 64px);
+  max-width: calc(var(--app-w, 100vw) - 64px);
   height: 56px;
   margin-right: 8px;
   border-radius: 999px;
@@ -1335,7 +1340,10 @@ img.is-broken {
 /* --- Sheets: fixed-width panel centred at the bottom ------------------------- */
 .sheet-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: var(--app-w, 100%);
+  height: var(--app-h, 100%);
   z-index: 100;
   display: flex;
   align-items: flex-end;
@@ -1351,7 +1359,7 @@ img.is-broken {
 .sheet {
   display: flex;
   flex-direction: column;
-  width: min(790px, 100vw);
+  width: min(790px, var(--app-w, 100vw));
   max-height: 78vh;
   padding: 8px 0 calc(16px + var(--safe-bottom));
   border-radius: 22px 22px 0 0;
@@ -1516,9 +1524,9 @@ img.is-broken {
   position: fixed;
   top: 0;
   left: 0;
-  width: 100%;
+  width: var(--app-w, 100%);
   height: 100vh;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   z-index: 200;
   padding: 0;
   overflow: hidden;
@@ -1882,7 +1890,7 @@ img.is-broken {
   left: 50%;
   top: 50%;
   z-index: 5;
-  width: min(560px, calc(100vw - 48px));
+  width: min(560px, calc(var(--app-w, 100vw) - 48px));
   padding: 24px;
   border-radius: 20px;
   background: rgba(28, 28, 30, 0.94);
@@ -1941,7 +1949,7 @@ img.is-broken {
 .player-panel {
   display: flex;
   flex-direction: column;
-  width: min(520px, 100vw);
+  width: min(520px, var(--app-w, 100vw));
   height: 100%;
   padding: calc(18px + var(--safe-top)) 18px 0;
   background: rgba(22, 22, 24, 0.9);
@@ -1953,7 +1961,7 @@ img.is-broken {
 }
 
 .player-panel.is-compact {
-  width: min(360px, 100vw);
+  width: min(360px, var(--app-w, 100vw));
 }
 
 .player-panel-backdrop.is-open .player-panel {
@@ -1990,7 +1998,7 @@ img.is-broken {
 }
 
 .player-modal {
-  width: min(400px, calc(100vw - 48px));
+  width: min(400px, calc(var(--app-w, 100vw) - 48px));
   max-height: 78vh;
   overflow-y: auto;
   padding: 20px;
@@ -2343,7 +2351,10 @@ img.is-broken {
 
 .splash {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: var(--app-w, 100%);
+  height: var(--app-h, 100%);
   z-index: 500;
   display: flex;
   align-items: center;
@@ -2367,8 +2378,9 @@ img.is-broken {
 
 .toast {
   position: fixed;
-  left: 50%;
-  bottom: calc(100px + var(--safe-bottom));
+  left: calc(var(--app-w, 100vw) / 2);
+  top: calc(var(--app-h, 100dvh) - 100px - var(--safe-bottom));
+  max-width: calc(var(--app-w, 100vw) - 32px);
   z-index: 300;
   padding: 11px 18px;
   border-radius: 999px;
@@ -2376,7 +2388,7 @@ img.is-broken {
   font-size: 14px;
   font-weight: 600;
   opacity: 0;
-  transform: translate(-50%, 10px);
+  transform: translate(-50%, calc(-100% + 10px));
   transition:
     opacity var(--normal) var(--ease),
     transform var(--normal) var(--ease);
@@ -2384,7 +2396,7 @@ img.is-broken {
 
 .toast.is-open {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(-50%, -100%);
 }
 
 /* --- Page transitions (View Transitions API, Safari 18+) --------------------- */
@@ -2443,7 +2455,7 @@ html[data-transition="back"]::view-transition-new(root) {
   }
 
   .tabbar {
-    width: calc(100vw - 32px);
+    width: calc(var(--app-w, 100vw) - 32px);
   }
 
   .tab-label {
@@ -2482,7 +2494,10 @@ html[data-transition="back"]::view-transition-new(root) {
 /* --- Stream picker page: logo over the backdrop, glass panel on the right -- */
 .screen-streams {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: var(--app-w, 100%);
+  height: var(--app-h, 100%);
   z-index: 20;
   padding: 0;
   overflow: hidden;
@@ -2669,7 +2684,7 @@ html[data-transition="back"]::view-transition-new(root) {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
   min-height: 100vh;
-  min-height: 100dvh;
+  min-height: var(--app-h, 100dvh);
 }
 
 .settings-sidebar {
@@ -2677,7 +2692,7 @@ html[data-transition="back"]::view-transition-new(root) {
   top: 0;
   align-self: start;
   height: 100vh;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   padding: calc(40px + var(--safe-top)) 14px 0;
   background: #161618;
   box-shadow: inset -0.5px 0 0 var(--hairline);
@@ -3885,7 +3900,7 @@ html.depth-on .episode-card::before {
    tab that makes the toolbars move and the player shift. */
 body[data-route="play"] {
   overflow: hidden;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
 }
 
 /* Skip Intro / Recap / Credits (bottom right, like the native player) */
@@ -4442,7 +4457,7 @@ body[data-route="play"] {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-height: calc(100dvh - 64px - var(--safe-top));
+  max-height: calc(var(--app-h, 100dvh) - 64px - var(--safe-top));
   padding: 40px 30px 140px 34px;
   overflow-y: auto;
   box-shadow: inset -0.5px 0 0 var(--hairline);
@@ -4621,7 +4636,7 @@ html.is-standalone body {
   display: flex;
   align-items: center;
   gap: 12px;
-  width: min(520px, calc(100vw - 32px));
+  width: min(520px, calc(var(--app-w, 100vw) - 32px));
   padding: 10px 10px 10px 12px;
   border-radius: 20px;
   background: rgba(36, 36, 38, 0.94);
@@ -4737,6 +4752,10 @@ html.is-standalone body {
     margin: 0 -20px;
     padding: 0 20px 4px;
     scroll-padding: 0 20px;
+  }
+  .season-tabs {
+    margin: 0 -20px 12px;
+    padding: 0 20px;
   }
 
   .screen-discover .page-title,
@@ -4871,7 +4890,7 @@ html.is-standalone body {
 /* Small phones (iPhone SE and similar) */
 @media (max-width: 380px) {
   .segmented {
-    max-width: calc(100vw - 2 * var(--margin));
+    max-width: calc(var(--app-w, 100vw) - 2 * var(--margin));
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -4927,7 +4946,7 @@ html.is-standalone body {
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  width: min(560px, calc(100vw - 32px));
+  width: min(560px, calc(var(--app-w, 100vw) - 32px));
   transform: translateX(-50%);
   text-align: center;
 }
@@ -4988,6 +5007,12 @@ html.is-standalone body {
   font-size: 14px;
   line-height: 1.4;
 }
+.downloads-notes.is-foot {
+  margin: 26px var(--margin) 0;
+}
+.downloads-notes:empty {
+  display: none;
+}
 .downloads-note.is-quiet {
   color: var(--text-2);
 }
@@ -5001,12 +5026,33 @@ html.is-standalone body {
   display: none;
 }
 .download-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "art copy actions";
   align-items: center;
   gap: 14px;
   padding: 10px;
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.05);
+  -webkit-tap-highlight-color: transparent;
+}
+.download-row.is-done {
+  cursor: pointer;
+}
+.download-row.is-done:active {
+  background: rgba(255, 255, 255, 0.09);
+}
+.download-row:not(.is-done) .download-art-play {
+  display: none;
+}
+.download-row .download-art {
+  grid-area: art;
+}
+.download-row .download-copy {
+  grid-area: copy;
+}
+.download-row .download-actions {
+  grid-area: actions;
 }
 .download-art {
   position: relative;
@@ -5113,6 +5159,194 @@ html.is-standalone body {
   background: #fff;
   color: #000;
 }
+/* Rows stack their buttons under the text in narrow windows. */
+.downloads-list {
+  container-type: inline-size;
+}
+@container (max-width: 520px) {
+  .download-row {
+    grid-template-columns: 120px minmax(0, 1fr);
+    grid-template-areas:
+      "art copy"
+      "art actions";
+    gap: 4px 12px;
+  }
+  .download-art.is-wide {
+    width: 120px;
+    height: 68px;
+  }
+  .download-row .download-actions {
+    margin-left: -10px;
+  }
+  .download-action {
+    width: 40px;
+    height: 40px;
+  }
+  .download-action.is-primary {
+    display: none; /* tapping the row plays */
+  }
+}
+
+/* Downloads tab: a card per show or film, like Library's posters. */
+.screen-downloads .poster-grid {
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(184px, calc(var(--app-w, 100vw) * 0.42)), 1fr)
+  );
+  gap: 20px 12px;
+}
+.download-card {
+  position: relative;
+}
+.download-card-open {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+.download-card .poster-frame,
+.download-card .poster-title,
+.download-card .poster-year {
+  display: block;
+}
+.download-card-open:active .poster-frame {
+  transform: scale(0.97);
+}
+.download-badge {
+  background: rgba(20, 20, 22, 0.82);
+}
+.download-badge.is-busy {
+  background: #2f6bff;
+}
+.download-badge[hidden],
+.download-card-bar[hidden] {
+  display: none;
+}
+.download-card-bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 3;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.download-card-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: #fff;
+  transition: width 0.3s linear;
+}
+.download-card-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  transform: translate(-50%, -50%);
+}
+.download-card-more {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+
+/* One show's downloads */
+.screen-downloads.is-show .downloads-show-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "poster copy"
+    "poster actions";
+  align-content: end;
+  align-items: end;
+  gap: 10px 18px;
+  padding: calc(66px + var(--safe-top)) var(--margin) 4px;
+}
+.downloads-show-poster {
+  grid-area: poster;
+}
+.downloads-show-copy {
+  grid-area: copy;
+}
+.downloads-show-actions {
+  grid-area: actions;
+  align-self: start;
+}
+/* Narrow windows: the buttons get the full width under the poster. */
+@media (max-width: 520px) {
+  .screen-downloads.is-show .downloads-show-head {
+    grid-template-areas:
+      "poster copy"
+      "actions actions";
+    align-items: center;
+  }
+}
+.downloads-show-poster {
+  display: grid;
+  flex: none;
+  width: clamp(92px, 16vw, 150px);
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 10px;
+  background: #1f1f22;
+  color: var(--text-2);
+}
+.downloads-show-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.downloads-show-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.screen-downloads .downloads-show-title {
+  font-size: clamp(26px, 4.4vw, 35px);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.downloads-show-line {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.downloads-show-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pill-button.is-danger {
+  color: #ff6b81;
+}
+.downloads-season {
+  margin-top: 22px;
+}
+.downloads-season-title {
+  margin: 0 var(--margin) 10px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
 .stream-card .stream-download {
   width: 46px;
 }
@@ -5131,7 +5365,8 @@ html.is-standalone body {
   position: fixed;
   z-index: 60;
   left: max(16px, env(safe-area-inset-left));
-  bottom: calc(env(safe-area-inset-bottom) + 18px);
+  top: calc(var(--app-h, 100dvh) - env(safe-area-inset-bottom) - 18px);
+  transform: translateY(-100%);
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -5162,9 +5397,11 @@ html.is-standalone body {
   -webkit-mask: radial-gradient(circle, transparent 5px, #000 5.5px);
   mask: radial-gradient(circle, transparent 5px, #000 5.5px);
 }
-@media (max-width: 700px) {
+/* Beside the full tab bar there's only room on wide windows: otherwise it sits
+   just above the bar. */
+@media (max-width: 1040px) {
   .download-chip {
-    bottom: calc(env(safe-area-inset-bottom) + 74px);
+    top: calc(var(--app-h, 100dvh) - env(safe-area-inset-bottom) - 70px);
   }
 }
 

@@ -81,8 +81,8 @@ function rowShell({ title, sub, trailing, onClick, danger, lead = null }) {
   );
 }
 
-export const isPhoneWidth = () =>
-  window.matchMedia("(max-width: 700px), (max-height: 500px) and (max-width: 1000px)").matches;
+const PHONE_QUERY = "(max-width: 700px), (max-height: 500px) and (max-width: 1000px)";
+export const isPhoneWidth = () => window.matchMedia(PHONE_QUERY).matches;
 
 function groupCard(rows) {
   return h("div.settings-card", {}, rows);
@@ -1013,5 +1013,19 @@ export function renderSettings([initial] = []) {
       );
     }
   }
-  return { el: root, onShow: draw, destroy() {} };
+  // The window is resized across the phone/iPad layouts (Stage Manager, Split
+  // View): build the page again in the other layout.
+  const query = window.matchMedia(PHONE_QUERY);
+  const onLayout = () => {
+    if (query.matches !== phone)
+      navigate(location.hash.replace(/^#\/?/, "") || "profile", { replace: true });
+  };
+  query.addEventListener?.("change", onLayout);
+  return {
+    el: root,
+    onShow: draw,
+    destroy() {
+      query.removeEventListener?.("change", onLayout);
+    }
+  };
 }
