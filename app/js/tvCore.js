@@ -70,41 +70,64 @@ function centre(r) {
   return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
 }
 
+// How far `r` lies past `from` in `dir` (negative if they overlap that way),
+// or null if its centre isn't past the centre of `from`.
+function gapPast(from, r, dir) {
+  const f = centre(from);
+  const c = centre(r);
+  if (dir === "right") return c.x > f.x + 1 ? r.left - from.right : null;
+  if (dir === "left") return c.x < f.x - 1 ? from.left - r.right : null;
+  if (dir === "down") return c.y > f.y + 1 ? r.top - from.bottom : null;
+  if (dir === "up") return c.y < f.y - 1 ? from.top - r.bottom : null;
+  return null;
+}
+
+// Whether `r` overlaps `from` along the `across` axis ("x" or "y").
+function inLine(from, r, across) {
+  return across === "y"
+    ? r.top < from.bottom && r.bottom > from.top
+    : r.left < from.right && r.right > from.left;
+}
+
+// How many px two spans may miss each other by and still count as one row.
+const ROW_SLACK = 4;
+
 // The id of the best candidate to move focus to from `from` in `dir`, or null.
-// Score: gap along dir plus twice the centre distance across it. Candidates
-// that overlap `from` across dir (same row or column) beat ones that don't.
+// Up and Down go to the nearest row first: the candidate with the smallest
+// gap sets the row, and only candidates whose vertical span overlaps that
+// candidate's (give or take ROW_SLACK px) stay in. So a short row (2 cards on
+// the left) is never skipped for a wide banner or a long row behind it,
+// however tall the cards are. Left and Right don't limit the distance: a card
+// in the same row always wins, however far (as Android's focus finder does).
+// A candidate marked `heading` (a row title's See all button) counts for Up
+// and Down only when it's in line with `from`, so it doesn't pull focus (or
+// set the row) from cards on the other side of the screen.
+// Among what's left, candidates that overlap `from` across dir (same row or
+// column) beat ones that don't; then the lowest score wins: gap along dir
+// plus twice the centre distance across it. Ties go to the earlier candidate.
 export function pickNext(from, candidates, dir) {
+  if (dir !== "up" && dir !== "down" && dir !== "left" && dir !== "right") return null;
   const f = centre(from);
   const across = dir === "left" || dir === "right" ? "y" : "x";
+  const past = [];
+  let nearest = null;
+  for (const cand of candidates || []) {
+    const gap = gapPast(from, cand.rect, dir);
+    if (gap === null) continue;
+    if (across === "x" && cand.heading && !inLine(from, cand.rect, across)) continue;
+    const g = Math.max(0, gap);
+    past.push({ cand, g });
+    if (nearest === null || g < nearest.g) nearest = { cand, g };
+  }
+  const band = across === "x" && nearest ? nearest.cand.rect : null;
   let best = null;
   let bestOverlap = false;
   let bestScore = Infinity;
-  for (const cand of candidates || []) {
+  for (const { cand, g } of past) {
     const r = cand.rect;
-    const c = centre(r);
-    let past;
-    let gap;
-    if (dir === "right") {
-      past = c.x > f.x + 1;
-      gap = r.left - from.right;
-    } else if (dir === "left") {
-      past = c.x < f.x - 1;
-      gap = from.left - r.right;
-    } else if (dir === "down") {
-      past = c.y > f.y + 1;
-      gap = r.top - from.bottom;
-    } else if (dir === "up") {
-      past = c.y < f.y - 1;
-      gap = from.top - r.bottom;
-    } else {
-      return null;
-    }
-    if (!past) continue;
-    const overlap =
-      across === "y"
-        ? r.top < from.bottom && r.bottom > from.top
-        : r.left < from.right && r.right > from.left;
-    const score = Math.max(0, gap) + 2 * Math.abs(c[across] - f[across]);
+    if (band && (r.top >= band.bottom + ROW_SLACK || r.bottom <= band.top - ROW_SLACK)) continue;
+    const overlap = inLine(from, r, across);
+    const score = g + 2 * Math.abs(centre(r)[across] - f[across]);
     const better =
       best === null || (overlap && !bestOverlap) || (overlap === bestOverlap && score < bestScore);
     if (better) {
@@ -114,4 +137,12 @@ export function pickNext(from, candidates, dir) {
     }
   }
   return best ? best.id : null;
+}
+
+// The CSS zoom for a window `width` px wide. Screens 1400 px and wider are
+// drawn at an iPad-like 1280 px width and scaled up to fill the TV.
+export function zoomFor(width) {
+  const w = Number(width) || 0;
+  if (w < 1400) return 1;
+  return Math.round((w / 1280) * 1000) / 1000;
 }

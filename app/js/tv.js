@@ -1,0 +1,468 @@
+// TV mode: the same app driven by a TV remote (Hisense VIDAA and other TV
+// browsers). The arrows move focus to the nearest button in that direction,
+// OK presses it and Back closes a sheet or goes back a page. Big screens get
+// the iPad layout scaled up (CSS zoom), so it looks like the iPad app filling
+// the TV.
+//
+// Nothing here runs unless TV mode is on. Keep this file free of syntax
+// newer than Chrome 100. It must not import viewport.js (viewport.js imports
+// this file).
+import { isTvMode, isTvUserAgent, keyAction, pickNext, zoomFor } from "./tvCore.js";
+import { pref, setPref } from "./prefs.js";
+import { back, onRoute, parseRoute } from "./router.js";
+import { topSheet } from "./sheet.js";
+
+export { isTvMode };
+
+const root = document.documentElement;
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+// Fixed bars over the page. The arrows reach them only when nothing on the
+// page itself lies that way, so Up and Down scroll the page first.
+const CHROME = ".tabbar, .page-back, .detail-topbar, .entity-topbar, .download-chip";
+// Back buttons: Back on the remote does their job, so a page never starts on one.
+const BACK_BUTTONS = ".page-back, .set-back";
+const NOT_TEXT = /^(button|checkbox|radio|range|submit|reset|color|file|image|hidden)$/i;
+
+let zoom = 1;
+let probe = null;
+let lastRect = null;
+let seq = 0; // counts route changes and handled keys, to tell which came last
+let keySeq = 0;
+let lastRouteSeq = 0;
+let routeJustChanged = false;
+const savedFocus = new Map(); // page address -> the element focused there
+let shownHash = location.hash;
+
+// The CSS zoom of the page: 1 when TV mode is off.
+export function tvZoom() {
+  return isTvMode() ? zoom : 1;
+}
+
+function wantsTv() {
+  const mode = pref("tv.mode", "auto");
+  if (mode === "on") return true;
+  if (mode === "off") return false;
+  return isTvUserAgent(navigator.userAgent);
+}
+
+// ?tv=1 or ?tv=0 in the address turns TV mode on or off on this device, then
+// leaves the address so a reload doesn't do it again.
+function readQuery() {
+  let params;
+  try {
+    params = new URLSearchParams(location.search);
+  } catch (_) {
+    return;
+  }
+  const value = params.get("tv");
+  if (value === null) return;
+  if (value === "1") setPref("tv.mode", "on");
+  else if (value === "0") setPref("tv.mode", "off");
+  params.delete("tv");
+  const rest = params.toString();
+  try {
+    history.replaceState(
+      history.state,
+      "",
+      location.pathname + (rest ? `?${rest}` : "") + location.hash
+    );
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+function applyZoom() {
+  const next = zoomFor(window.innerWidth);
+  if (next === zoom && (next === 1 || root.style.zoom)) return;
+  zoom = next;
+  root.style.zoom = zoom === 1 ? "" : String(zoom);
+}
+
+// Run fn once the page has drawn the change that's under way.
+function later(fn, ms = 50) {
+  requestAnimationFrame(() => setTimeout(fn, ms));
+}
+
+function isTyping(el) {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA") return true;
+  return el.tagName === "INPUT" && !NOT_TEXT.test(el.type || "");
+}
+
+// Elements with a click handler that the touch app never made focusable.
+function prepare(scope) {
+  scope
+    .querySelectorAll(".hero:not([tabindex]), .folder-banner:not([tabindex])")
+    .forEach((el) => el.setAttribute("tabindex", "0"));
+  // The hero's dots: Left and Right on the hero change the item instead.
+  scope
+    .querySelectorAll(".hero-dot:not([tabindex])")
+    .forEach((el) => el.setAttribute("tabindex", "-1"));
+}
+
+// Visible focusable elements in `scope`, in page order, with their boxes.
+function focusables(scope) {
+  prepare(scope);
+  const out = [];
+  const nodes = scope.querySelectorAll(FOCUSABLE);
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    if (el.hasAttribute("disabled")) continue;
+    if (el.closest("[inert], [aria-hidden='true'], .is-closing")) continue;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    const style = getComputedStyle(el);
+    // Hidden, or faded out and not tappable (the hidden tab bar).
+    if (style.visibility === "hidden" || style.pointerEvents === "none") continue;
+    out.push({ el, rect });
+  }
+  return out;
+}
+
+// The window in the same units as getBoundingClientRect (which differ with
+// CSS zoom between Chrome versions): a hidden fixed box that fills it.
+function viewRect() {
+  if (!probe || !probe.isConnected) {
+    probe = document.createElement("div");
+    probe.className = "tv-probe";
+    probe.setAttribute("aria-hidden", "true");
+    document.body.append(probe);
+  }
+  return probe.getBoundingClientRect();
+}
+
+// The top open sheet, or the whole page.
+function currentScope() {
+  const sheet = topSheet();
+  return (sheet && sheet.panel && sheet.panel.isConnected && sheet.panel) || document.body;
+}
+
+function focusEl(el) {
+  if (!el) return;
+  try {
+    el.focus({ preventScroll: true });
+  } catch (_) {
+    el.focus();
+  }
+  // Rails scroll sideways too.
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  lastRect = el.getBoundingClientRect();
+}
+
+function centreDistance(a, b) {
+  const dx = (a.left + a.right) / 2 - (b.left + b.right) / 2;
+  const dy = (a.top + a.bottom) / 2 - (b.top + b.bottom) / 2;
+  return dx * dx + dy * dy;
+}
+
+function nearestTo(rect, items) {
+  let best = null;
+  let bestDistance = Infinity;
+  items.forEach((item) => {
+    const d = centreDistance(rect, item.rect);
+    if (d < bestDistance) {
+      best = item;
+      bestDistance = d;
+    }
+  });
+  return best ? best.el : null;
+}
+
+// The element a page or sheet starts on: the first that isn't a back button
+// or a text box (focusing a text box opens the TV's on-screen keyboard); in a
+// sheet of options, the selected option. Null if there are only text boxes.
+function firstOf(items, inSheet = false) {
+  const selected = inSheet && items.find((item) => item.el.classList.contains("is-selected"));
+  if (selected) return selected.el;
+  const notText = items.filter((item) => !isTyping(item.el));
+  const notBack = notText.find((item) => !item.el.matches(BACK_BUTTONS));
+  return notBack ? notBack.el : notText.length ? notText[0].el : null;
+}
+
+// Somewhere for focus to go when nothing usable has it: near where it last
+// was, else the start of the page (or sheet).
+function recover(scope, items) {
+  if (!items.length) return null;
+  if (scope === document.body) {
+    // Not back into a text box (that would open the keyboard again).
+    const notText = items.filter((item) => !isTyping(item.el));
+    if (lastRect) return nearestTo(lastRect, notText.length ? notText : items);
+    const view = document.querySelector("main.view");
+    const inView = items.filter((item) => view && view.contains(item.el));
+    return firstOf(inView) || firstOf(items) || items[0].el;
+  }
+  return firstOf(items, true) || items[0].el;
+}
+
+function overlapsAcross(from, r, dir) {
+  if (dir === "left" || dir === "right") return r.top < from.bottom && r.bottom > from.top;
+  return r.left < from.right && r.right > from.left;
+}
+
+function move(dir) {
+  const scope = currentScope();
+  const items = focusables(scope);
+  if (!items.length) return;
+  const active = document.activeElement;
+  const index = items.findIndex((item) => item.el === active);
+  let from = index >= 0 ? items[index].rect : null;
+  // Nothing has focus (a text box was left, or the focused card was redrawn):
+  // move from where focus last was.
+  if (!from && scope === document.body && lastRect) from = lastRect;
+  if (!from) {
+    focusEl(recover(scope, items));
+    return;
+  }
+  // Left and Right on the home hero show the previous or next item.
+  if (index >= 0 && (dir === "left" || dir === "right") && active.classList.contains("hero")) {
+    const dots = active.querySelectorAll(".hero-dot");
+    if (dots.length > 1) {
+      let at = 0;
+      dots.forEach((dot, i) => {
+        if (dot.classList.contains("is-active")) at = i;
+      });
+      dots[(at + (dir === "right" ? 1 : -1) + dots.length) % dots.length].click();
+    }
+    return;
+  }
+  const view = viewRect();
+  const fromChrome = index >= 0 && !!active.closest(CHROME);
+  const page = [];
+  const chrome = [];
+  items.forEach((item, i) => {
+    if (i === index) return;
+    const r = item.rect;
+    const across = overlapsAcross(from, r, dir);
+    // Not in line with the focused element and off the side of the screen:
+    // a card scrolled out of sight in another row. Skip it.
+    if (!across && (r.right <= view.left || r.left >= view.right)) return;
+    if (item.el.closest(CHROME)) {
+      chrome.push({ id: i, rect: r });
+      return;
+    }
+    // From a fixed bar, Up and Down go to what's on screen, not below it.
+    if (fromChrome && (r.bottom <= view.top || r.top >= view.bottom)) return;
+    page.push({ id: i, rect: r, heading: !!item.el.closest(".row-head") });
+  });
+  let id = null;
+  if (fromChrome && (dir === "left" || dir === "right")) id = pickNext(from, chrome, dir);
+  else {
+    id = pickNext(from, page, dir);
+    if (id === null) id = pickNext(from, chrome, dir);
+  }
+  if (id !== null) focusEl(items[id].el);
+  else if (index < 0) focusEl(recover(scope, items));
+}
+
+function press() {
+  const scope = currentScope();
+  const active = document.activeElement;
+  if (!active || active === document.body || !scope.contains(active)) {
+    focusEl(recover(scope, focusables(scope)));
+    return;
+  }
+  active.click();
+}
+
+function goBack(active, typing) {
+  if (typing) {
+    active.blur();
+    return;
+  }
+  const sheet = topSheet();
+  if (sheet) {
+    sheet.close();
+    return;
+  }
+  if (parseRoute().name !== "home") back();
+}
+
+function onKey(event) {
+  const active = document.activeElement;
+  const typing = isTyping(active);
+  let action = keyAction(event, { typing });
+  // Back (Backspace on VIDAA) in an empty text box leaves the box.
+  if (
+    !action &&
+    typing &&
+    (event.key === "Backspace" || event.keyCode === 8) &&
+    !active.isContentEditable &&
+    !active.value
+  )
+    action = "back";
+  if (!action) return;
+  const once = action !== "up" && action !== "down" && action !== "left" && action !== "right";
+  const repeat = !!event.repeat && once && action !== "ff" && action !== "rw";
+
+  // The player handles the remote itself.
+  if (parseRoute().name === "play") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!repeat) window.dispatchEvent(new CustomEvent("nuvio:tvkey", { detail: { action } }));
+    return;
+  }
+
+  const dir = !once ? action : null;
+  // A slider takes Left and Right itself.
+  if (
+    (dir === "left" || dir === "right") &&
+    active &&
+    active.tagName === "INPUT" &&
+    active.type === "range"
+  )
+    return;
+  if (!dir && action !== "ok" && action !== "back") return; // media keys: nothing to do here
+  event.preventDefault();
+  event.stopPropagation();
+  if (repeat) return;
+  keySeq = ++seq;
+  if (dir) move(dir);
+  else if (action === "ok") press();
+  else goBack(active, typing);
+}
+
+// --- Focus after a page change ------------------------------------------------
+
+function focusPage(name, preferred, routeSeq) {
+  let tries = 0;
+  const startView = document.querySelector("main.view");
+  const before = startView ? startView.firstElementChild : null;
+  const attempt = () => {
+    // A newer page, or the remote was used since: leave focus alone.
+    if (routeSeq !== lastRouteSeq || keySeq > routeSeq) return;
+    if (name === "play" || topSheet()) return;
+    const view = document.querySelector("main.view");
+    // At launch any page counts (it may be the profile picker). Otherwise wait
+    // for the new page to replace the old one (Home is kept, so not forever).
+    const swapped =
+      !name ||
+      (document.body.dataset.route === name &&
+        ((view && view.firstElementChild !== before) || tries >= 5));
+    if (view && document.body.dataset.route && swapped) {
+      const items = focusables(view);
+      if (preferred && preferred.isConnected && items.some((item) => item.el === preferred)) {
+        focusEl(preferred);
+        return;
+      }
+      const first = firstOf(items);
+      if (first) {
+        focusEl(first);
+        return;
+      }
+    }
+    // The page is still loading: try again for a few seconds.
+    tries += 1;
+    if (tries < 50) setTimeout(attempt, 200);
+  };
+  later(attempt);
+}
+
+function onRouteChange(route, direction) {
+  const active = document.activeElement;
+  const view = document.querySelector("main.view");
+  if (active && view && view.contains(active)) {
+    savedFocus.delete(shownHash);
+    savedFocus.set(shownHash, active);
+    if (savedFocus.size > 30) savedFocus.delete(savedFocus.keys().next().value);
+  }
+  shownHash = location.hash;
+  lastRouteSeq = ++seq;
+  lastRect = null;
+  routeJustChanged = true;
+  setTimeout(() => (routeJustChanged = false), 0);
+  focusPage(route.name, direction === "back" ? savedFocus.get(location.hash) : null, lastRouteSeq);
+}
+
+// --- Sheets: focus moves in when one opens and back out when it closes -------
+
+const openers = new Map(); // sheet backdrop -> { el, rect } focused before it opened
+
+function focusInSheet(backdrop) {
+  let tries = 0;
+  const attempt = () => {
+    const sheet = topSheet();
+    if (!sheet || !backdrop.contains(sheet.panel) || !backdrop.isConnected) return;
+    if (backdrop.contains(document.activeElement)) return;
+    const first = firstOf(focusables(sheet.panel), true);
+    if (first) focusEl(first);
+    else if ((tries += 1) < 25) setTimeout(attempt, 200);
+  };
+  later(attempt);
+}
+
+function sheetClosed(backdrop) {
+  if (!openers.has(backdrop)) return;
+  const opener = openers.get(backdrop);
+  openers.delete(backdrop);
+  // A page change closes sheets too; the new page sets focus itself.
+  if (routeJustChanged) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && !backdrop.contains(active)) return;
+  const scope = currentScope();
+  const items = focusables(scope);
+  if (opener && opener.el.isConnected && items.some((item) => item.el === opener.el)) {
+    focusEl(opener.el);
+    return;
+  }
+  // The page was rebuilt (a setting changed): the nearest element to where it was.
+  if (opener) lastRect = opener.rect;
+  focusEl(recover(scope, items));
+}
+
+function watchSheets() {
+  const observer = new MutationObserver((records) => {
+    records.forEach((record) => {
+      if (record.type === "attributes") {
+        if (record.target.classList.contains("is-closing")) sheetClosed(record.target);
+        return;
+      }
+      record.addedNodes.forEach((node) => {
+        if (node.nodeType !== 1 || !node.classList.contains("sheet-backdrop")) return;
+        const active = document.activeElement;
+        openers.set(
+          node,
+          active && active !== document.body
+            ? { el: active, rect: active.getBoundingClientRect() }
+            : null
+        );
+        observer.observe(node, { attributes: true, attributeFilter: ["class"] });
+        focusInSheet(node);
+      });
+      record.removedNodes.forEach((node) => {
+        if (node.nodeType === 1) sheetClosed(node);
+      });
+    });
+  });
+  observer.observe(document.body, { childList: true });
+}
+
+// Turns TV mode on when the setting (or Auto on a TV browser) says so.
+// Call once at launch, before the tab bar is made.
+export function initTvMode() {
+  readQuery();
+  // Changing the setting reloads the app, on or off (not when the option
+  // that's already set is chosen again).
+  const modeAtStart = pref("tv.mode", "auto");
+  window.addEventListener("nuvio:pref", (event) => {
+    if (!event.detail || event.detail.key !== "tv.mode") return;
+    if (pref("tv.mode", "auto") !== modeAtStart) location.reload();
+  });
+  if (!wantsTv()) return;
+  root.classList.add("tv");
+  applyZoom();
+  window.addEventListener("resize", applyZoom);
+  window.addEventListener("keydown", onKey, true);
+  document.addEventListener(
+    "focusin",
+    (event) => {
+      if (event.target && event.target.getBoundingClientRect)
+        lastRect = event.target.getBoundingClientRect();
+    },
+    true
+  );
+  onRoute(onRouteChange);
+  watchSheets();
+  // The first page (shown at launch, after the splash).
+  lastRouteSeq = ++seq;
+  focusPage(null, null, lastRouteSeq);
+}

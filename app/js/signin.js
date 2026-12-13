@@ -1,6 +1,7 @@
 // "Sign in with Nuvio" sheet, used by Settings and the profile picker.
 import { h, icon, fill, safeHttpUrl } from "./dom.js";
 import { openSheet, toast } from "./sheet.js";
+import { isTvMode } from "./tvCore.js";
 import {
   startSignIn,
   downloadAccount,
@@ -26,6 +27,8 @@ export async function runDownload({ quiet = false } = {}) {
 }
 
 export function openSignIn({ onDone, onFail } = {}) {
+  // A TV browser can't easily approve on nuvio.tv: approve on another device.
+  const tv = isTvMode();
   const status = h("div.signin-status", {}, h("span.spinner"), h("span", {}, "Starting sign-in…"));
   const body = h("div.signin-body", {}, status);
   let session = null;
@@ -37,7 +40,7 @@ export function openSignIn({ onDone, onFail } = {}) {
       h(
         "p.form-hint",
         {},
-        "Approve this sign-in with your Nuvio account. Your profiles, add-ons, Continue Watching, watched history and library are then downloaded to this iPad."
+        `Approve this sign-in with your Nuvio account. Your profiles, add-ons, Continue Watching, watched history and library are then downloaded to this ${tv ? "TV" : "iPad"}.`
       ),
       body
     ),
@@ -49,20 +52,24 @@ export function openSignIn({ onDone, onFail } = {}) {
       fill(
         body,
         h("div.signin-code", {}, s.code),
-        h(
-          "a.play-button.is-wide",
-          {
-            href: safeHttpUrl(s.url) || "https://nuvio.tv/tv-login",
-            target: "_blank",
-            rel: "noopener noreferrer"
-          },
-          icon("external", 20),
-          h("span", {}, "Open nuvio.tv to approve")
-        ),
+        tv
+          ? null
+          : h(
+              "a.play-button.is-wide",
+              {
+                href: safeHttpUrl(s.url) || "https://nuvio.tv/tv-login",
+                target: "_blank",
+                rel: "noopener noreferrer"
+              },
+              icon("external", 20),
+              h("span", {}, "Open nuvio.tv to approve")
+            ),
         h(
           "p.form-hint",
           {},
-          "Or open nuvio.tv/tv-login on your phone. Come back here once you've approved."
+          tv
+            ? "On your iPad or phone, open nuvio.tv/tv-login and enter this code."
+            : "Or open nuvio.tv/tv-login on your phone. Come back here once you've approved."
         ),
         status
       );

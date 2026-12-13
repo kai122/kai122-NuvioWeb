@@ -1,0 +1,183 @@
+/* TV mode (tv.js puts class="tv" on <html>): the iPad layout driven by a
+   remote. Every rule is under html.tv, so nothing here touches the iPad.
+   Only CSS that Chrome 100 supports (no :has(), no color-mix()). */
+
+html.tv {
+  cursor: none;
+  /* Focus scrolls the page: keep the row title above a card and the
+     floating tab bar below it in sight. */
+  scroll-padding: 72px 0 110px;
+}
+
+html.tv * {
+  cursor: none;
+}
+
+/* The window's measuring box (tv.js). */
+html.tv .tv-probe {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* --- Focus: a thick ring in the theme colour -------------------------------- */
+html.tv :focus,
+html.tv :focus-visible {
+  outline: 4px solid var(--accent, #3185f5);
+  outline-offset: 3px;
+}
+
+/* Full-width rows in cards and sheets: the ring sits inside the row, so the
+   card's rounded clipping doesn't cut it off. */
+html.tv .settings-row:focus,
+html.tv .settings-nav-item:focus,
+html.tv .option:focus,
+html.tv .stream-main:focus,
+html.tv .stream-more:focus,
+html.tv .subs-item:focus,
+html.tv .download-row:focus,
+html.tv .hero:focus,
+html.tv .folder-banner:focus,
+html.tv .search-input:focus,
+html.tv .text-field:focus {
+  outline-offset: -4px;
+}
+
+html.tv .tab:focus {
+  outline-offset: 0;
+}
+
+/* Posters: the ring goes round the artwork, which grows a little. */
+html.tv .poster-card:focus,
+html.tv .download-card-open:focus {
+  outline: none;
+}
+
+html.tv .poster-card:focus .poster-frame,
+html.tv .download-card-open:focus .poster-frame {
+  outline: 4px solid var(--accent, #3185f5);
+  outline-offset: 3px;
+  transform: scale(1.06);
+}
+
+html.tv .cw-card,
+html.tv .episode-card,
+html.tv .trailer-card,
+html.tv .cast-card,
+html.tv .season-poster-tile,
+html.tv .company-card {
+  transition: transform 140ms var(--ease, ease-out);
+}
+
+html.tv .picker-card {
+  transition:
+    opacity 300ms var(--ease, ease-out),
+    transform 140ms var(--ease, ease-out);
+}
+
+html.tv .cw-card:focus,
+html.tv .episode-card:focus,
+html.tv .trailer-card:focus,
+html.tv .cast-card:focus,
+html.tv .season-poster-tile:focus,
+html.tv .company-card:focus,
+html.tv .collection-tile:focus,
+html.tv .picker-card:focus {
+  z-index: 2;
+  transform: scale(1.06);
+}
+
+html.tv .poster-card:focus,
+html.tv .download-card-open:focus {
+  z-index: 2;
+}
+
+/* Rows scroll sideways, which also clips them top and bottom: room for the
+   grown card and its ring, with the same spacing as before. */
+html.tv .row-track {
+  margin-top: -18px;
+  margin-bottom: -18px;
+  padding-top: 18px;
+  padding-bottom: 22px;
+}
+
+html.tv .season-tabs,
+html.tv .folder-tabs {
+  margin-top: -8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+html.tv .season-tabs {
+  margin-bottom: 4px;
+}
+
+html.tv .folder-tabs {
+  margin-bottom: 10px;
+  padding-left: 8px;
+  padding-right: 8px;
+  margin-left: calc(var(--margin) - 8px);
+  margin-right: calc(var(--margin) - 8px);
+}
+
+/* --- Touch-only hints -------------------------------------------------------- */
+html.tv .install-banner,
+html.tv .set-about-install,
+html.tv .sheet-handle,
+html.tv .rating-hint {
+  display: none !important;
+}
+
+/* --- Sizes from the window ----------------------------------------------------
+   With CSS zoom, vw and vh are scaled too, so 74vh would be taller than the
+   TV. --app-w and --app-h (viewport.js) are already divided by the zoom. */
+html.tv .hero {
+  height: max(520px, calc(var(--app-h, 100vh) * 0.74));
+}
+
+html.tv .hero-logo {
+  max-width: min(380px, calc(var(--app-w, 100vw) * 0.5));
+}
+
+html.tv .detail-body {
+  padding-top: max(calc(var(--app-h, 100vh) * 0.38), 260px);
+}
+
+html.tv .detail-logo {
+  max-width: min(380px, calc(var(--app-w, 100vw) * 0.6));
+}
+
+html.tv .sheet,
+html.tv .player-modal {
+  max-height: calc(var(--app-h, 100vh) * 0.78);
+}
+
+html.tv .streams-panel {
+  width: min(690px, calc(var(--app-w, 100vw) * 0.58));
+}
+
+html.tv .screen-detail.bg-normal .detail-backdrop-img {
+  height: calc(var(--app-h, 100vh) * 0.62);
+}
+
+html.tv .folder-banner {
+  height: max(calc(var(--app-h, 100vh) * 0.52), 360px);
+}
+
+html.tv .folder-banner.is-cover-banner {
+  height: auto;
+  max-height: calc(var(--app-h, 100vh) * 0.46);
+}
+
+html.tv .downloads-show-poster {
+  width: clamp(92px, calc(var(--app-w, 100vw) * 0.16), 150px);
+}
+
+html.tv .screen-downloads .downloads-show-title {
+  font-size: clamp(26px, calc(var(--app-w, 100vw) * 0.044), 35px);
+}

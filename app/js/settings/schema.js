@@ -290,6 +290,27 @@ export const PAGES = {
         title: "AMOLED Black",
         sub: "Use pure black backgrounds for OLED screens.",
         def: false
+      },
+      {
+        t: "select",
+        pref: "tv.mode",
+        title: "TV Mode",
+        sub: "Use a TV remote and fill the TV screen. Auto turns it on in a TV's browser.",
+        opts: [
+          {
+            v: "auto",
+            l: "Auto"
+          },
+          {
+            v: "on",
+            l: "On"
+          },
+          {
+            v: "off",
+            l: "Off"
+          }
+        ],
+        def: "auto"
       }
     ],
     custom: null
