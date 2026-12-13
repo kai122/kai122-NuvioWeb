@@ -179,6 +179,9 @@ function memoryStorage() {
     },
     async setAlarm(at) {
       this.alarm = at;
+    },
+    async deleteAlarm() {
+      this.alarm = null;
     }
   };
 }
@@ -316,4 +319,59 @@ test("CastRoom's alarm clears expired items", async () => {
     Date.now = realNow;
   }
   assert.equal(storage.data.get("room").items.length, 0);
+});
+
+test("CastRoom's alarm follows the oldest item and ends with the last one", async () => {
+  const storage = memoryStorage();
+  const room = new CastRoom({ storage }, {});
+  const realNow = Date.now;
+  const t0 = realNow();
+  let now = t0;
+  Date.now = () => now;
+  const send = () =>
+    room.fetch(
+      new Request("https://cast/send", { method: "POST", body: JSON.stringify({ item: item() }) })
+    );
+  try {
+    await send();
+    const first = storage.data.get("room").items[0].at;
+    assert.equal(storage.alarm, first + 121000);
+    now = t0 + 100000;
+    await send();
+    const second = storage.data.get("room").items[1].at;
+    // The second send keeps the alarm on the first item, not 121 s after itself.
+    assert.equal(storage.alarm, first + 121000);
+
+    now = storage.alarm;
+    await room.alarm();
+    let items = storage.data.get("room").items;
+    assert.equal(items.length, 1);
+    assert.equal(items[0].at, second);
+    assert.equal(storage.alarm, second + 121000);
+
+    now = storage.alarm;
+    await room.alarm();
+    items = storage.data.get("room").items;
+    assert.equal(items.length, 0);
+    assert.equal(storage.alarm, null);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("CastRoom keeps its memory as it was when the write fails", async () => {
+  const storage = memoryStorage();
+  const room = new CastRoom({ storage }, {});
+  const call = (path, body) =>
+    room.fetch(new Request(`https://cast${path}`, { method: "POST", body: JSON.stringify(body) }));
+  await call("/send", { item: item() });
+  const put = storage.put;
+  storage.put = async () => {
+    throw new Error("storage down");
+  };
+  await assert.rejects(call("/poll", { device: tv, profile: 1, name: "TV" }));
+  storage.put = put;
+  // The failed take wasn't kept, so the TV still gets the item.
+  const res = await call("/poll", { device: tv, profile: 1, name: "TV" });
+  assert.notEqual((await res.json()).item, null);
 });

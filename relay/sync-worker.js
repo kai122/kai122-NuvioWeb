@@ -366,10 +366,24 @@ export class CastRoom {
     return this.room;
   }
 
+  // Memory changes only once the write went through, so a failed write
+  // doesn't leave a "taken" mark the TV never got.
   async save(room) {
+    await this.state.storage.put("room", room);
     this.room = room;
     this.saved = room;
-    await this.state.storage.put("room", room);
+  }
+
+  // One alarm per room, set for when the oldest item expires (a new alarm
+  // replaces the old one). None once the room has no items.
+  async schedule(room) {
+    const storage = this.state.storage;
+    if (!room.items.length) {
+      if (storage.deleteAlarm) await storage.deleteAlarm();
+      return;
+    }
+    const oldest = Math.min(...room.items.map((it) => Number(it.at) || 0));
+    if (storage.setAlarm) await storage.setAlarm(oldest + CAST_TTL_MS + 1000);
   }
 
   async fetch(request) {
@@ -382,7 +396,7 @@ export class CastRoom {
     if (url.pathname === "/send" && isObject(body?.item)) {
       const next = castSend(room, body.item, now);
       await this.save(next);
-      if (this.state.storage.setAlarm) await this.state.storage.setAlarm(now + CAST_TTL_MS + 1000);
+      await this.schedule(next);
       return json({ ok: true, tv: tvSeenWithin(next, now) }, 200, "");
     }
 
@@ -408,11 +422,13 @@ export class CastRoom {
     return json({ error: "Not found." }, 404, "");
   }
 
-  // Clears expired items, so a stream link isn't kept after 120 s.
+  // Clears expired items, so a stream link isn't kept after 120 s, then
+  // sets the alarm for the next item to expire.
   async alarm() {
     const room = await this.load();
     const next = castPrune(room, Date.now());
     if (next.items.length !== room.items.length) await this.save(next);
+    await this.schedule(next);
   }
 }
 
