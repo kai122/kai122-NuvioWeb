@@ -48,6 +48,12 @@ jobs:
         if: steps.token.outputs.ok == 'true'
         working-directory: relay
         run: |
+          t="$CLOUDFLARE_API_TOKEN"
+          echo "length: ${#t}"
+          echo "spaces or newlines: $(printf '%s' "$t" | tr -cd ' \n\r\t' | wc -c)"
+          case "$t" in curl*) echo "starts with: curl";; Bearer*) echo "starts with: Bearer";; esac
+          echo "allowed chars only: $(printf '%s' "$t" | grep -qE '^[A-Za-z0-9_-]+$' && echo yes || echo no)"
+          curl -s -H "Authorization: Bearer $t" https://api.cloudflare.com/client/v4/user/tokens/verify | jq -c '{success, errors, status: .result.status}'
           npx --yes wrangler@4 whoami || true
           for acc in $(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts" | jq -r '.result[].id'); do
             echo "account $acc"
