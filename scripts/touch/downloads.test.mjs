@@ -15,6 +15,8 @@ import {
   nextDownloaded,
   followingEpisodes,
   sortDownloads,
+  groupDownloads,
+  groupProgress,
   MIN_VIDEO_BYTES
 } from "../../app/js/downloadsCore.js";
 import { appFiles, withFiles } from "./sw-files.mjs";
@@ -118,6 +120,45 @@ test("downloads page groups shows and orders episodes", () => {
   assert.deepEqual(
     sortDownloads(list).map((e) => e.id),
     ["m", "x1", "x2"]
+  );
+});
+
+test("downloads tab: one card per show or film, newest first", () => {
+  const list = [
+    { id: "a1", metaId: "show", name: "Show", season: 1, episode: 2, addedAt: 5 },
+    { id: "m", metaId: "film", name: "Film", season: null, addedAt: 9 },
+    { id: "a2", metaId: "show", name: "Show", season: 1, episode: 1, addedAt: 3 },
+    { id: "lone", name: "No meta", addedAt: 1 }
+  ];
+  const groups = groupDownloads(list);
+  assert.deepEqual(
+    groups.map((g) => [g.key, g.isShow, g.items.map((e) => e.id)]),
+    [
+      ["film", false, ["m"]],
+      ["show", true, ["a2", "a1"]],
+      ["lone", false, ["lone"]]
+    ]
+  );
+});
+
+test("a show card's progress counts only what isn't finished", () => {
+  const p = groupProgress([
+    { status: "done", received: 500, total: 500 },
+    { status: "downloading", received: 50, total: 100 },
+    { status: "queued", received: 0, expected: 100 }
+  ]);
+  assert.equal(p.pending, 2);
+  assert.equal(p.downloading, 1);
+  assert.equal(p.queued, 1);
+  assert.equal(p.ratio, 0.25);
+  assert.equal(groupProgress([{ status: "done", received: 1, total: 1 }]).pending, 0);
+  // Unknown sizes count as average-sized and empty.
+  assert.equal(
+    groupProgress([
+      { status: "downloading", received: 50, total: 100 },
+      { status: "queued", received: 0 }
+    ]).ratio,
+    0.25
   );
 });
 

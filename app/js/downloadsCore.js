@@ -115,6 +115,52 @@ export function sortDownloads(list) {
   });
 }
 
+// The Downloads tab's cards: one group per show or film, in the order of
+// sortDownloads (newest first), episodes in order inside each group.
+export function groupDownloads(list) {
+  const groups = [];
+  const byKey = new Map();
+  for (const entry of sortDownloads(list)) {
+    const key = String(entry.metaId || entry.id);
+    let group = byKey.get(key);
+    if (!group) {
+      group = { key, name: entry.name || "Video", isShow: false, items: [] };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+    if (entry.season != null && entry.season !== "") group.isShow = true;
+    group.items.push(entry);
+  }
+  return groups;
+}
+
+// How far a group's unfinished downloads have got, for its card.
+// ratio covers only what isn't finished yet (0 to 1).
+export function groupProgress(items) {
+  const pending = items.filter((e) => e.status !== "done");
+  const count = (status) => pending.filter((e) => e.status === status).length;
+  let got = 0;
+  let total = 0;
+  let unknown = 0;
+  for (const e of pending) {
+    const size = e.total || e.expected || 0;
+    if (size) {
+      got += Math.min(size, e.received || 0);
+      total += size;
+    } else unknown += 1;
+  }
+  // Items of unknown size count as an average-sized one with nothing saved.
+  if (unknown && total) total += (total / (pending.length - unknown)) * unknown;
+  return {
+    pending: pending.length,
+    downloading: count("downloading"),
+    queued: count("queued"),
+    paused: count("paused"),
+    failed: count("failed"),
+    ratio: total ? Math.min(1, got / total) : 0
+  };
+}
+
 // Whether this browser can keep videos in the app's own storage. Checked on the
 // page, where browsers (Safari included) don't show the worker-only file
 // writer, so only what the page can see is checked here.
