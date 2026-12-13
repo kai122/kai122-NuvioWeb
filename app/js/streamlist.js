@@ -5,6 +5,8 @@ import { fetchStreams } from "./addons.js";
 import { pref } from "./prefs.js";
 import { navigate } from "./router.js";
 import { toast } from "./sheet.js";
+import { isTvMode } from "./tvCore.js";
+import { tvPenalty } from "./playbackCore.js";
 
 export function streamLines(stream) {
   const text = [stream.title, stream.description].filter(Boolean).join("\n");
@@ -64,8 +66,9 @@ export function mkvToPlayerApp() {
 
 // Picks the stream to auto-play from the add-on groups, or null.
 // mode: "first" | "regex"; bingeGroup: prefer the same source as last episode.
+// On a TV, sources without Dolby Vision or AV1 come first when there are any.
 export function autoPick(groups, { mode, pattern = "", bingeGroup = "" }) {
-  const playable = groups.flatMap((group) =>
+  let playable = groups.flatMap((group) =>
     group.streams
       .filter(
         (stream) =>
@@ -76,6 +79,11 @@ export function autoPick(groups, { mode, pattern = "", bingeGroup = "" }) {
       .map((stream) => ({ stream, addon: group.addon }))
   );
   if (!playable.length) return null;
+  if (isTvMode())
+    playable = playable
+      .map((p, i) => ({ p, i, penalty: tvPenalty(p.stream) }))
+      .sort((a, b) => a.penalty - b.penalty || a.i - b.i)
+      .map((x) => x.p);
   if (bingeGroup) {
     const same = playable.find((p) => p.stream.behaviorHints?.bingeGroup === bingeGroup);
     if (same) return same;

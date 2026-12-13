@@ -48,6 +48,8 @@ import {
   openDownloadSheet
 } from "../downloads.js";
 import { canDownloadUrl } from "../downloadsCore.js";
+import { playMethod } from "../playbackCore.js";
+import { isTvMode, keyAction, pickNext } from "../tvCore.js";
 
 const SAVE_EVERY_MS = 5000;
 const HIDE_AFTER_MS = 3500;
@@ -809,9 +811,12 @@ export function renderPlayer() {
         "Playback",
         remux
           ? `MKV, repackaged in the app${viaRelayUsed ? " (through your relay)" : ""}`
-          : "Direct"
+          : hls
+            ? "HLS, played with hls.js"
+            : "Direct"
       ],
       ["Repackager", remux ? "" : remuxNote],
+      ["hls.js", hlsNote],
       ["Tried before", tried.join(" • ")],
       ["Subtitles", activeSubtitle ? activeSubtitle.label : "Off"]
     ].filter(([, value]) => value);
@@ -1737,6 +1742,11 @@ export function renderPlayer() {
   let remuxTriedFor = "";
   let remuxNote = ""; // why the repackager couldn't be used, for Playback Info
   let loadSeq = 0; // bumps on every loadSource; an older load stops at its next check
+  // HLS in a browser that can't play it itself (the TV's): hls.js feeds the
+  // video through Media Source. Never used on the iPad, which plays HLS.
+  let hls = null;
+  let hlsNote = ""; // why hls.js stopped, for Playback Info and reports
+  let hlsRecovered = false;
   const tried = []; // sources that didn't play this time, and why
 
   // Error messages from the video library and Safari can quote the whole
@@ -1805,6 +1815,58 @@ export function renderPlayer() {
     remux = null;
     video.disableRemotePlayback = false;
   }
+  function stopHls() {
+    hls?.destroy();
+    hls = null;
+  }
+  // A decoding hiccup: hls.js can often carry on after one reset.
+  function recoverHls() {
+    if (!hls || hlsRecovered) return false;
+    hlsRecovered = true;
+    hls.recoverMediaError();
+    return true;
+  }
+  const HLS_VIDEO_FAILED = "This stream's video can't play on this device.";
+  async function playHls(url, startAt, seq) {
+    const current = () => !closed && seq === loadSeq && url === playback.url;
+    let Hls = null;
+    try {
+      Hls = (await import("../../vendor/hls.min.mjs")).default;
+    } catch (error) {
+      if (!current()) return;
+      hlsNote = `Couldn't load hls.js: ${errorText(error)}`;
+      cantPlay("This stream couldn't start.");
+      return;
+    }
+    if (!current()) return;
+    if (!Hls.isSupported()) {
+      // No Media Source after all: let the browser try the link itself.
+      video.src = url;
+      video.play().catch(() => {});
+      return;
+    }
+    stopHls();
+    const instance = new Hls({ enableWorker: true, startPosition: startAt > 0 ? startAt : -1 });
+    hls = instance;
+    hlsRecovered = false;
+    instance.on(Hls.Events.ERROR, (_, data) => {
+      if (!data?.fatal || hls !== instance) return;
+      if (data.type === Hls.ErrorTypes.MEDIA_ERROR && recoverHls()) return;
+      hlsNote = `${data.type}: ${data.details}`;
+      report("hlsjs-error", { note: hlsNote });
+      if (current())
+        cantPlay(
+          data.type === Hls.ErrorTypes.NETWORK_ERROR
+            ? "The stream's server stopped answering."
+            : HLS_VIDEO_FAILED
+        );
+    });
+    instance.on(Hls.Events.MANIFEST_PARSED, () => {
+      if (hls === instance) video.play().catch(() => {});
+    });
+    instance.loadSource(url);
+    instance.attachMedia(video);
+  }
   function preferredRemuxAudio(handle) {
     for (const lang of [pref("pb.audioLang", ""), pref("pb.audioLang2", "")].filter(Boolean)) {
       const match = handle.audio.find(
@@ -1821,6 +1883,7 @@ export function renderPlayer() {
     const seq = ++loadSeq;
     const stale = () => closed || seq !== loadSeq;
     stopRemux();
+    stopHls();
     if (offlineUrl) URL.revokeObjectURL(offlineUrl);
     offlineUrl = "";
     remuxNote = "";
@@ -1889,10 +1952,22 @@ export function renderPlayer() {
     const seq = ++loadSeq;
     const stale = () => closed || seq !== loadSeq || url !== playback.url;
     stopRemux();
+    stopHls();
     viaRelayUsed = false;
     remuxNote = "";
+    hlsNote = "";
     watchStart();
-    if ((forceRemux || looksMkv(url)) && pref("pb.remux", true) && remuxAvailable()) {
+    const method = playMethod({
+      url,
+      mkv: (forceRemux || looksMkv(url)) && pref("pb.remux", true) && remuxAvailable(),
+      canNativeHls: !!video.canPlayType("application/vnd.apple.mpegurl"),
+      hasMse: !!(window.MediaSource || window.ManagedMediaSource)
+    });
+    if (method === "hlsjs") {
+      await playHls(url, startAt, seq);
+      return;
+    }
+    if (method === "remux") {
       remuxTriedFor = url;
       // Preparing the MKV keeps its own time limit (openMkv), so the
       // watchdog must not declare failure mid-preparation; the 9 s
@@ -1999,14 +2074,17 @@ export function renderPlayer() {
 
   async function cantPlay(reason) {
     if (failing || closed) return;
-    const entry = `${playback.addonName || "Source"}: ${reason}${
-      remuxNote ? ` (${remuxNote})` : ""
-    }`.slice(0, 220);
+    const note = remuxNote || hlsNote;
+    const entry = `${playback.addonName || "Source"}: ${reason}${note ? ` (${note})` : ""}`.slice(
+      0,
+      220
+    );
     if (tried[tried.length - 1] !== entry) tried.push(entry);
     report("cant-play", {
       reason,
-      note: remuxNote,
+      note,
       remux: !!remux,
+      hlsjs: !!hls,
       readyState: video.readyState,
       networkState: video.networkState,
       mediaError: video.error ? `${video.error.code} ${video.error.message || ""}`.trim() : ""
@@ -2081,6 +2159,11 @@ export function renderPlayer() {
   video.addEventListener("error", () => {
     if (!video.getAttribute("src")) return;
     if (!errorBox.classList.contains("is-hidden")) return;
+    // hls.js doesn't watch the video's own errors: give it the same one reset.
+    if (hls) {
+      if (!recoverHls()) cantPlay(HLS_VIDEO_FAILED);
+      return;
+    }
     cantPlay("Safari can't play this file.");
   });
   video.addEventListener("loadedmetadata", () => {
@@ -2148,6 +2231,12 @@ export function renderPlayer() {
   // Keyboard (iPad keyboards and Bluetooth remotes).
   const onKey = (event) => {
     if (event.target instanceof HTMLInputElement) return;
+    // On a TV the remote's keys arrive as "nuvio:tvkey" (below). Stop OK
+    // from also pressing the focused button a second time.
+    if (isTvMode()) {
+      if (keyAction(event) === "ok") event.preventDefault();
+      return;
+    }
     if (event.key === " ") {
       event.preventDefault();
       togglePlay();
@@ -2156,6 +2245,132 @@ export function renderPlayer() {
     else if (event.key === "Escape" && panelHost.firstChild) closePanel();
   };
   document.addEventListener("keydown", onKey);
+
+  // TV remote (tv.js sends these only in TV mode, on the player). With no
+  // button focused, the remote drives the video; Up moves onto the controls
+  // and the arrows then move between them.
+  const reachable = (el) =>
+    !el.disabled && el.getClientRects().length > 0 && getComputedStyle(el).pointerEvents !== "none";
+  const tvButtons = (scope) =>
+    Array.from(scope.querySelectorAll("button, a[href]")).filter(
+      (el) => reachable(el) && (scope !== root || !panelHost.contains(el))
+    );
+  function tvScope() {
+    return panelHost.firstChild || root;
+  }
+  // The focused button the remote acts on, or null. One left focused on
+  // controls that have since faded out doesn't count.
+  function tvFocused() {
+    const el = document.activeElement;
+    if (!el || el === document.body || !tvScope().contains(el)) return null;
+    if (!reachable(el)) {
+      el.blur();
+      return null;
+    }
+    return el;
+  }
+  function tvFocus(el) {
+    if (!el) return false;
+    el.focus();
+    return true;
+  }
+  // Where Up (or any arrow, in a panel or on an error) lands first.
+  function tvEntry() {
+    if (panelHost.firstChild) {
+      const list = tvButtons(panelHost);
+      return (
+        list.find((el) => el.classList.contains("is-selected")) ||
+        list.find((el) => !el.classList.contains("player-panel-close")) ||
+        list[0]
+      );
+    }
+    for (const box of [errorBox, stuckBox, statusBox]) {
+      if (!box.classList.contains("is-hidden")) {
+        // A button of the app before a link to another player.
+        const list = tvButtons(box);
+        const first = list.find((el) => el.tagName === "BUTTON") || list[0];
+        if (first) return first;
+      }
+    }
+    return tvButtons(toolbar)[0];
+  }
+  function tvMove(from, dir) {
+    const buttons = tvButtons(tvScope()).filter((el) => el !== from);
+    const rect = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    };
+    const id = pickNext(
+      rect(from),
+      buttons.map((el, i) => ({ id: i, rect: rect(el) })),
+      dir
+    );
+    return id == null ? null : buttons[id];
+  }
+  const onTvKey = (event) => {
+    const action = event.detail?.action;
+    if (!action || closed) return;
+    if (action === "stop") {
+      back();
+      return;
+    }
+    if (action === "back") {
+      if (panelHost.firstChild) closePanel();
+      else back();
+      return;
+    }
+    if (locked) {
+      setLocked(false);
+      return;
+    }
+    if (action === "play") {
+      video.play().catch(() => {});
+      wake();
+      return;
+    }
+    if (action === "pause") {
+      video.pause();
+      wake();
+      return;
+    }
+    if (action === "playpause") {
+      togglePlay();
+      return;
+    }
+    if (action === "rw" || action === "ff") {
+      seekBy(action === "rw" ? -10 : 10);
+      return;
+    }
+    wake();
+    const focused = tvFocused();
+    const errorShown = !errorBox.classList.contains("is-hidden");
+    if (action === "ok") {
+      if (!focused) {
+        if (panelHost.firstChild || errorShown) tvFocus(tvEntry());
+        else togglePlay();
+        return;
+      }
+      focused.click();
+      // A button that opened a panel: carry on inside it.
+      if (panelHost.firstChild && !panelHost.contains(document.activeElement))
+        requestAnimationFrame(() => tvFocus(tvEntry()));
+      return;
+    }
+    if (!["up", "down", "left", "right"].includes(action)) return;
+    if (focused) {
+      const next = tvMove(focused, action);
+      if (next) next.focus();
+      // Down past the last row: back to watching; the controls fade as usual.
+      else if (action === "down" && !panelHost.firstChild) focused.blur();
+      return;
+    }
+    if (panelHost.firstChild || errorShown || action === "up") {
+      tvFocus(tvEntry());
+      return;
+    }
+    if (action === "left" || action === "right") seekBy(action === "left" ? -10 : 10);
+  };
+  window.addEventListener("nuvio:tvkey", onTvKey);
 
   // Lock screen / Control Center controls (title, artwork, play/pause, skip,
   // scrubbing and Next Episode), kept in sync with the video.
@@ -2278,9 +2493,11 @@ export function renderPlayer() {
         /* ignore */
       }
       document.removeEventListener("keydown", onKey);
+      window.removeEventListener("nuvio:tvkey", onTvKey);
       closed = true;
       clearWatch();
       stopRemux();
+      stopHls();
       if (offlineUrl) URL.revokeObjectURL(offlineUrl);
       // Clear the lock screen, unless the next episode's player already took it.
       if (session && (!session.metadata || session.metadata === ourMetadata)) {
