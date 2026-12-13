@@ -12,7 +12,17 @@
 //   with "Authorization: Bearer <Nuvio access token>"
 //   -> { devices: { id: { log, at } }, cwHidden, skip, seen }
 //   merges what the device sends into what's stored and returns the result.
+// - POST /cast/send  { profile, device, name, playback, startAt }
+//   -> { ok: true, tv }  "Play on TV": the iPad leaves one stream for the TV.
+//   tv says whether a TV on the account asked in the last 15 s.
+// - POST /cast/poll  { profile, device, name } -> { item: { id, startAt, playback } | null }
+//   a TV asks every few seconds and gets the newest item it hasn't taken.
 // - GET /health -> "ok"
+//
+// Play on TV is kept in a Durable Object (CastRoom), one per account, because
+// KV reads can lag by up to a minute. Items hold a stream link, which may have
+// a debrid key in it, so they last at most 120 s and are never echoed in
+// errors or logs.
 //
 // The token is checked with the Nuvio account server, and the data is stored
 // under that account's user id, so each account only ever sees its own.
@@ -32,8 +42,16 @@ const MAX_SKIP = 500;
 const MAX_SEEN = 500;
 const PER_MINUTE = 20;
 const TOKEN_CACHE_MS = 10 * 60 * 1000;
+const CAST_PER_MINUTE = 60;
+const MAX_CAST_BODY = 20000;
+const CAST_TTL_MS = 120000;
+const MAX_CAST_ITEMS = 5;
+const MAX_TVS = 8;
+const TV_SEEN_MS = 15000;
+const TV_SAVE_MS = 10000;
 
 const recent = new Map(); // ip -> { minute, count }
+const recentCast = new Map(); // ip -> { minute, count }, for /cast/*
 const tokens = new Map(); // token hash -> { user, until }
 
 function corsHeaders(origin) {
@@ -62,16 +80,16 @@ function allowedOrigin(request) {
   return ALLOWED_ORIGINS.some((re) => re.test(origin)) ? origin : "";
 }
 
-function overBrake(ip) {
+function overBrake(ip, map = recent, limit = PER_MINUTE) {
   const minute = Math.floor(Date.now() / 60000);
-  const seen = recent.get(ip);
+  const seen = map.get(ip);
   if (!seen || seen.minute !== minute) {
-    if (recent.size > 1000) recent.clear();
-    recent.set(ip, { minute, count: 1 });
+    if (map.size > 1000) map.clear();
+    map.set(ip, { minute, count: 1 });
     return false;
   }
   seen.count += 1;
-  return seen.count > PER_MINUTE;
+  return seen.count > limit;
 }
 
 const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
@@ -217,6 +235,233 @@ async function userOf(token, env) {
   return user;
 }
 
+// --- Play on TV -------------------------------------------------------------------
+
+const PLAYBACK_TEXT = {
+  name: 200,
+  type: 20,
+  id: 200,
+  videoId: 200,
+  streamTitle: 300,
+  addonName: 100,
+  bingeGroup: 200,
+  filename: 300
+};
+
+function checkWho(body) {
+  const profile = Number(body.profile);
+  if (!Number.isInteger(profile) || profile < 1 || profile > 50)
+    return { error: "Unknown profile." };
+  const device = String(body.device || "");
+  if (!/^[A-Za-z0-9_-]{8,96}$/.test(device)) return { error: "Unknown device." };
+  return { profile, device, name: str(body.name, 40) };
+}
+
+function cleanPlayback(p) {
+  if (!isObject(p)) return null;
+  const url = typeof p.url === "string" ? p.url : "";
+  if (!/^https?:\/\//i.test(url) || url.length > 4000) return null;
+  const out = { url };
+  for (const [k, max] of Object.entries(PLAYBACK_TEXT)) {
+    if (p[k] != null && typeof p[k] !== "object") out[k] = str(p[k], max);
+  }
+  for (const k of ["season", "episode"]) {
+    if (Number.isInteger(p[k]) && p[k] >= 0 && p[k] <= 10000) out[k] = p[k];
+  }
+  if (typeof p.poster === "string" && /^https:\/\//i.test(p.poster) && p.poster.length <= 400)
+    out.poster = p.poster;
+  return out;
+}
+
+// What the iPad sends to "Play on TV". Only known fields are kept.
+export function cleanCast(body) {
+  if (!isObject(body)) return { error: "Send a JSON object." };
+  const who = checkWho(body);
+  if (who.error) return who;
+  const playback = cleanPlayback(body.playback);
+  if (!playback) return { error: "Nothing to play." };
+  const at = Number(body.startAt);
+  const startAt = Number.isFinite(at) && at > 0 ? Math.min(at, 86400) : 0;
+  return { item: { ...who, startAt, playback } };
+}
+
+// What a TV sends when it asks for something to play.
+export function cleanPoll(body) {
+  if (!isObject(body)) return { error: "Send a JSON object." };
+  const who = checkWho(body);
+  return who.error ? who : { poll: who };
+}
+
+function roomOf(room) {
+  const ok = isObject(room) && room.v === 1;
+  return {
+    v: 1,
+    items: ok && Array.isArray(room.items) ? room.items.filter(isObject) : [],
+    tvs: ok && isObject(room.tvs) ? { ...room.tvs } : {}
+  };
+}
+
+const fresh = (it, now) => now - (Number(it.at) || 0) <= CAST_TTL_MS;
+
+// Drops items older than 120 s.
+export function castPrune(room, now) {
+  const r = roomOf(room);
+  return { ...r, items: r.items.filter((it) => fresh(it, now)) };
+}
+
+// Adds one item from the sender, keeping the newest 5 that haven't expired.
+export function castSend(room, item, now) {
+  const r = castPrune(room, now);
+  const id = `${now}-${Math.random().toString(36).slice(2, 10)}`;
+  r.items.push({
+    id,
+    at: now,
+    from: item.device,
+    profile: item.profile,
+    startAt: item.startAt,
+    playback: item.playback,
+    taken: []
+  });
+  r.items = r.items.slice(-MAX_CAST_ITEMS);
+  return r;
+}
+
+// A TV asks: notes it as seen and hands it the newest item for its profile
+// that it didn't send and hasn't taken yet. Each TV takes an item once.
+export function castPoll(room, { device, profile, name }, now) {
+  const r = castPrune(room, now);
+  r.tvs[device] = { at: now, name: str(name, 40) };
+  const ids = Object.keys(r.tvs).sort((a, b) => (r.tvs[b]?.at || 0) - (r.tvs[a]?.at || 0));
+  for (const id of ids.slice(MAX_TVS)) delete r.tvs[id];
+  for (let i = r.items.length - 1; i >= 0; i -= 1) {
+    const it = r.items[i];
+    const taken = Array.isArray(it.taken) ? it.taken : [];
+    if (it.profile !== profile || it.from === device || taken.includes(device)) continue;
+    r.items[i] = { ...it, taken: [...taken, device].slice(-MAX_TVS) };
+    return { room: r, item: r.items[i] };
+  }
+  return { room: r, item: null };
+}
+
+// Whether any TV on the account asked in the last 15 s.
+export function tvSeenWithin(room, now, ms = TV_SEEN_MS) {
+  return Object.values(roomOf(room).tvs).some((t) => now - (Number(t?.at) || 0) <= ms);
+}
+
+// The Durable Object holding one account's room. The worker checks the
+// sign-in and the body before passing them on, so this trusts what it gets.
+export class CastRoom {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this.room = null; // what's in memory
+    this.saved = null; // what was last written
+  }
+
+  async load() {
+    if (!this.room) {
+      this.saved = roomOf(await this.state.storage.get("room"));
+      this.room = this.saved;
+    }
+    return this.room;
+  }
+
+  async save(room) {
+    this.room = room;
+    this.saved = room;
+    await this.state.storage.put("room", room);
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (request.method !== "POST") return json({ error: "Not found." }, 404, "");
+    const body = await request.json().catch(() => null);
+    const now = Date.now();
+    const room = await this.load();
+
+    if (url.pathname === "/send" && isObject(body?.item)) {
+      const next = castSend(room, body.item, now);
+      await this.save(next);
+      if (this.state.storage.setAlarm) await this.state.storage.setAlarm(now + CAST_TTL_MS + 1000);
+      return json({ ok: true, tv: tvSeenWithin(next, now) }, 200, "");
+    }
+
+    if (url.pathname === "/poll" && isObject(body)) {
+      const { room: next, item } = castPoll(room, body, now);
+      // A TV asks every few seconds. Only write when items changed or the
+      // stored "last seen" for this TV is getting old, to keep writes low.
+      const before = this.saved.tvs[body.device];
+      const changed =
+        item ||
+        next.items.length !== this.saved.items.length ||
+        !before ||
+        now - (Number(before.at) || 0) > TV_SAVE_MS;
+      if (changed) await this.save(next);
+      else this.room = next;
+      return json(
+        { item: item ? { id: item.id, startAt: item.startAt, playback: item.playback } : null },
+        200,
+        ""
+      );
+    }
+
+    return json({ error: "Not found." }, 404, "");
+  }
+
+  // Clears expired items, so a stream link isn't kept after 120 s.
+  async alarm() {
+    const room = await this.load();
+    const next = castPrune(room, Date.now());
+    if (next.items.length !== room.items.length) await this.save(next);
+  }
+}
+
+async function handleCast(request, env, origin, path) {
+  if (!env.CAST) return json({ error: "Play on TV isn't connected." }, 500, origin);
+
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  if (overBrake(ip, recentCast, CAST_PER_MINUTE))
+    return json({ error: "Too many requests. Try again soon." }, 429, origin);
+
+  const auth = request.headers.get("Authorization") || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token || token.length > 4000) return json({ error: "Sign in first." }, 401, origin);
+
+  // The body may hold a stream link with a key in it: never echo it.
+  const text = await request.text();
+  if (text.length > MAX_CAST_BODY) return json({ error: "Too much data." }, 413, origin);
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch (_) {
+    return json({ error: "Send a JSON object." }, 400, origin);
+  }
+  const send = path === "/cast/send";
+  const checked = send ? cleanCast(body) : cleanPoll(body);
+  if (checked.error) return json({ error: checked.error }, 400, origin);
+
+  let user;
+  try {
+    user = await userOf(token, env);
+  } catch (_) {
+    return json({ error: "Couldn't check the sign-in. Try again later." }, 502, origin);
+  }
+  if (!user) return json({ error: "Sign in again." }, 401, origin);
+
+  try {
+    const stub = env.CAST.get(env.CAST.idFromName(user));
+    const res = await stub.fetch(`https://cast/${send ? "send" : "poll"}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(send ? { item: checked.item } : checked.poll)
+    });
+    if (!res.ok) throw new Error(`room ${res.status}`);
+    return json(await res.json(), 200, origin);
+  } catch (_) {
+    return json({ error: "Couldn't reach Play on TV. Try again." }, 502, origin);
+  }
+}
+
 // --- Requests -------------------------------------------------------------------
 
 export default {
@@ -228,8 +473,10 @@ export default {
     if (!origin) return json({ error: "Not allowed." }, 403, "");
     if (request.method === "OPTIONS")
       return new Response(null, { status: 204, headers: corsHeaders(origin) });
-    if (url.pathname !== "/sync" || request.method !== "POST")
+    const isCast = url.pathname === "/cast/send" || url.pathname === "/cast/poll";
+    if ((url.pathname !== "/sync" && !isCast) || request.method !== "POST")
       return json({ error: "Not found." }, 404, origin);
+    if (isCast) return handleCast(request, env, origin, url.pathname);
     if (!env.STORE) return json({ error: "Sync storage isn't connected." }, 500, origin);
 
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
