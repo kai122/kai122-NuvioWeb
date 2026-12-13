@@ -242,7 +242,7 @@ function move(dir) {
     }
     // From a fixed bar, Up and Down go to what's on screen, not below it.
     if (fromChrome && (r.bottom <= view.top || r.top >= view.bottom)) return;
-    page.push({ id: i, rect: r });
+    page.push({ id: i, rect: r, heading: !!item.el.closest(".row-head") });
   });
   let id = null;
   if (fromChrome && (dir === "left" || dir === "right")) id = pickNext(from, chrome, dir);

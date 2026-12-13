@@ -167,3 +167,67 @@ test("zoomFor rounds to 3 decimals", () => {
   assert.equal(zoomFor(1600), 1.25);
   assert.equal(zoomFor(1500), 1.172);
 });
+
+// Home at the app's real sizes (1280 px wide, 20 px margins, rows 78 px
+// apart): a 600 px hero, Continue Watching with 2 cards of 248 x 139, a row
+// of 10 labelled posters 126 x 228, a short row of 3 collection tiles
+// 206 x 116 (16:9), and another poster row.
+function realHome() {
+  const cards = [{ id: "hero", rect: { left: 0, top: 0, right: 1280, bottom: 600 } }];
+  const row = (prefix, count, top, width, height) => {
+    for (let c = 0; c < count; c += 1) {
+      const left = 20 + c * (width + 10);
+      cards.push({
+        id: `${prefix}${c}`,
+        rect: { left, top, right: left + width, bottom: top + height }
+      });
+    }
+    return top + height + 78;
+  };
+  let top = row("cw", 2, 678, 248, 139);
+  top = row("p", 10, top, 126, 228);
+  top = row("tile", 3, top, 206, 116);
+  row("q", 10, top, 126, 228);
+  return cards;
+}
+
+test("pickNext goes up from far right of a poster row to Continue Watching, not the hero", () => {
+  const cards = realHome();
+  assert.equal(pickNext(rectOf(cards, "p8"), cards, "up"), "cw1");
+  assert.equal(pickNext(rectOf(cards, "p9"), cards, "up"), "cw1");
+  assert.equal(pickNext(rectOf(cards, "p0"), cards, "up"), "cw0");
+});
+
+test("pickNext goes between the hero, Continue Watching and the first row", () => {
+  const cards = realHome();
+  assert.equal(pickNext(rectOf(cards, "cw0"), cards, "up"), "hero");
+  assert.equal(pickNext(rectOf(cards, "cw1"), cards, "up"), "hero");
+  // The Continue Watching card nearest the hero's middle.
+  assert.equal(pickNext(rectOf(cards, "hero"), cards, "down"), "cw1");
+  assert.equal(pickNext(rectOf(cards, "cw1"), cards, "down"), "p2");
+  assert.equal(pickNext(rectOf(cards, "cw0"), cards, "down"), "p0");
+});
+
+test("pickNext goes down to a short row of 16:9 tiles instead of skipping it", () => {
+  const cards = realHome();
+  assert.equal(pickNext(rectOf(cards, "p9"), cards, "down"), "tile2");
+  assert.equal(pickNext(rectOf(cards, "p0"), cards, "down"), "tile0");
+  assert.equal(pickNext(rectOf(cards, "q9"), cards, "up"), "tile2");
+  assert.equal(pickNext(rectOf(cards, "tile2"), cards, "up"), "p3");
+  assert.equal(pickNext(rectOf(cards, "tile2"), cards, "down"), "q3");
+});
+
+test("pickNext only goes to a row's See all button from a card under it", () => {
+  // The poster row's See all button, right of its title, 14 px above the row.
+  const more = {
+    id: "more",
+    heading: true,
+    rect: { left: 1230, top: 851, right: 1260, bottom: 881 }
+  };
+  const cards = realHome().concat(more);
+  assert.equal(pickNext(rectOf(cards, "p0"), cards, "up"), "cw0");
+  assert.equal(pickNext(rectOf(cards, "p5"), cards, "up"), "cw1");
+  assert.equal(pickNext(rectOf(cards, "p9"), cards, "up"), "more");
+  assert.equal(pickNext(more.rect, cards, "up"), "cw1");
+  assert.equal(pickNext(more.rect, cards, "down"), "p9");
+});

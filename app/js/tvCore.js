@@ -82,12 +82,26 @@ function gapPast(from, r, dir) {
   return null;
 }
 
+// Whether `r` overlaps `from` along the `across` axis ("x" or "y").
+function inLine(from, r, across) {
+  return across === "y"
+    ? r.top < from.bottom && r.bottom > from.top
+    : r.left < from.right && r.right > from.left;
+}
+
+// How many px two spans may miss each other by and still count as one row.
+const ROW_SLACK = 4;
+
 // The id of the best candidate to move focus to from `from` in `dir`, or null.
-// Up and Down go to the nearest row first: candidates further than the
-// nearest one by more than the height of `from` are left out, so a short row
-// (2 cards on the left) is not skipped for a wide banner or a long row behind
-// it. Left and Right don't limit the distance: a card in the same row always
-// wins, however far (as Android's focus finder does).
+// Up and Down go to the nearest row first: the candidate with the smallest
+// gap sets the row, and only candidates whose vertical span overlaps that
+// candidate's (give or take ROW_SLACK px) stay in. So a short row (2 cards on
+// the left) is never skipped for a wide banner or a long row behind it,
+// however tall the cards are. Left and Right don't limit the distance: a card
+// in the same row always wins, however far (as Android's focus finder does).
+// A candidate marked `heading` (a row title's See all button) counts for Up
+// and Down only when it's in line with `from`, so it doesn't pull focus (or
+// set the row) from cards on the other side of the screen.
 // Among what's left, candidates that overlap `from` across dir (same row or
 // column) beat ones that don't; then the lowest score wins: gap along dir
 // plus twice the centre distance across it. Ties go to the earlier candidate.
@@ -96,25 +110,23 @@ export function pickNext(from, candidates, dir) {
   const f = centre(from);
   const across = dir === "left" || dir === "right" ? "y" : "x";
   const past = [];
-  let nearest = Infinity;
+  let nearest = null;
   for (const cand of candidates || []) {
     const gap = gapPast(from, cand.rect, dir);
     if (gap === null) continue;
+    if (across === "x" && cand.heading && !inLine(from, cand.rect, across)) continue;
     const g = Math.max(0, gap);
     past.push({ cand, g });
-    if (g < nearest) nearest = g;
+    if (nearest === null || g < nearest.g) nearest = { cand, g };
   }
-  const limit = across === "x" ? nearest + (from.bottom - from.top) : Infinity;
+  const band = across === "x" && nearest ? nearest.cand.rect : null;
   let best = null;
   let bestOverlap = false;
   let bestScore = Infinity;
   for (const { cand, g } of past) {
-    if (g > limit) continue;
     const r = cand.rect;
-    const overlap =
-      across === "y"
-        ? r.top < from.bottom && r.bottom > from.top
-        : r.left < from.right && r.right > from.left;
+    if (band && (r.top >= band.bottom + ROW_SLACK || r.bottom <= band.top - ROW_SLACK)) continue;
+    const overlap = inLine(from, r, across);
     const score = g + 2 * Math.abs(centre(r)[across] - f[across]);
     const better =
       best === null || (overlap && !bestOverlap) || (overlap === bestOverlap && score < bestScore);
