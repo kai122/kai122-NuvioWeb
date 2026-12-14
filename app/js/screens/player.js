@@ -50,7 +50,7 @@ import {
 import { canDownloadUrl } from "../downloadsCore.js";
 import { canCast } from "../castCore.js";
 import { castAvailable, playOnTv } from "../services/cast.js";
-import { playMethod } from "../playbackCore.js";
+import { mkvByName, playMethod, tvOrder } from "../playbackCore.js";
 import { isTvMode, keyAction, pickNext } from "../tvCore.js";
 
 const SAVE_EVERY_MS = 5000;
@@ -777,11 +777,15 @@ export function renderPlayer() {
     const time = video.currentTime;
     const wasPaused = video.paused;
     const rate = video.playbackRate;
+    // The new stream too, and no file name left from the old one, so an MKV
+    // is spotted and Play on TV sends the right file name.
     Object.assign(playback, {
       url: choice.url,
       streamTitle: choice.streamTitle,
       addonName: choice.addonName,
-      bingeGroup: choice.bingeGroup || ""
+      bingeGroup: choice.bingeGroup || "",
+      stream: choice.stream || undefined,
+      filename: choice.stream?.behaviorHints?.filename || ""
     });
     errorBox.classList.add("is-hidden");
     loadSource(playback.url, time);
@@ -1655,7 +1659,7 @@ export function renderPlayer() {
     const order = (g) => (g.addon.manifest?.name === playback.addonName ? 0 : 1);
     // Next untried source: MP4/HLS first (most likely to play), then other
     // MKVs (unless MKVs are set to open in a player app).
-    const candidates = groups
+    let candidates = groups
       .sort((a, b) => order(a) - order(b))
       .flatMap((g) => g.streams.map((stream) => ({ stream, addon: g.addon })))
       .filter(
@@ -1665,6 +1669,8 @@ export function renderPlayer() {
           !triedUrls.has(safeHttpUrl(stream.url))
       );
     const isMkv = ({ stream }) => playability(stream) === "external";
+    // On the TV, Dolby Vision and AV1 sources come last (tvOrder).
+    if (isTvMode()) candidates = tvOrder(candidates);
     const next =
       candidates.find((c) => !isMkv(c)) ||
       (mkvToPlayerApp() ? null : candidates.find(isMkv)) ||
@@ -1816,21 +1822,10 @@ export function renderPlayer() {
   }
   const errorText = (error) =>
     [error?.message, error?.detail].filter(Boolean).join(" · ").slice(0, 160) || String(error);
-  // MKV by its link, its title, or the add-on's file name / description
-  // (Comet's links and titles often don't say "mkv").
+  // MKV by its link, its title, the add-on's file name / description or the
+  // file name sent with Play on TV (mkvByName).
   const looksMkv = (url) =>
-    /\bmkv\b/i.test(
-      [
-        url,
-        playback.streamTitle,
-        playback.stream?.behaviorHints?.filename,
-        playback.stream?.title,
-        playback.stream?.description
-      ]
-        .filter(Boolean)
-        .join(" ")
-    ) ||
-    (!!playback.stream && playability(playback.stream) === "external");
+    mkvByName(url, playback) || (!!playback.stream && playability(playback.stream) === "external");
   function stopRemux() {
     remux?.destroy();
     remux = null;
@@ -1987,7 +1982,9 @@ export function renderPlayer() {
       url,
       mkv: (forceRemux || looksMkv(url)) && pref("pb.remux", true) && remuxAvailable(),
       canNativeHls: !!video.canPlayType("application/vnd.apple.mpegurl"),
-      hasMse: !!(window.MediaSource || window.ManagedMediaSource)
+      hasMse: !!(window.MediaSource || window.ManagedMediaSource),
+      // The TV uses hls.js: its own "maybe" for HLS can't be relied on.
+      tv: isTvMode()
     });
     if (method === "hlsjs") {
       await playHls(url, startAt, seq);

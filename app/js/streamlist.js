@@ -6,7 +6,7 @@ import { pref } from "./prefs.js";
 import { navigate } from "./router.js";
 import { toast } from "./sheet.js";
 import { isTvMode } from "./tvCore.js";
-import { tvPenalty } from "./playbackCore.js";
+import { tvOrder } from "./playbackCore.js";
 
 export function streamLines(stream) {
   const text = [stream.title, stream.description].filter(Boolean).join("\n");
@@ -79,11 +79,7 @@ export function autoPick(groups, { mode, pattern = "", bingeGroup = "" }) {
       .map((stream) => ({ stream, addon: group.addon }))
   );
   if (!playable.length) return null;
-  if (isTvMode())
-    playable = playable
-      .map((p, i) => ({ p, i, penalty: tvPenalty(p.stream) }))
-      .sort((a, b) => a.penalty - b.penalty || a.i - b.i)
-      .map((x) => x.p);
+  if (isTvMode()) playable = tvOrder(playable);
   if (bingeGroup) {
     const same = playable.find((p) => p.stream.behaviorHints?.bingeGroup === bingeGroup);
     if (same) return same;
