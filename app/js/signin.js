@@ -2,6 +2,7 @@
 import { h, icon, fill, safeHttpUrl } from "./dom.js";
 import { openSheet, toast } from "./sheet.js";
 import { isTvMode } from "./tvCore.js";
+import { startCastReceiver } from "./services/cast.js";
 import {
   startSignIn,
   downloadAccount,
@@ -79,6 +80,8 @@ export function openSignIn({ onDone, onFail } = {}) {
         fill(status, h("span", {}, "The code expired. Close this and try again."));
         return;
       }
+      // On the TV: start asking for Play on TV now (does nothing on the iPad).
+      startCastReceiver();
       fill(status, h("span.spinner"), h("span", {}, "Signed in. Downloading your account…"));
       const sum = await runDownload({ quiet: true });
       sheet.close();

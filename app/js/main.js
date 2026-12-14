@@ -95,6 +95,10 @@ function build(route) {
           setActiveProfile(profile);
           navigate("home", { replace: true });
           runLaunchTasks();
+          // Launch tasks run once, so a TV signed in on this picker (or in
+          // Settings) after launch starts Play on TV here. Does nothing if
+          // it's already running.
+          startCastReceiver();
         }
       });
     default:

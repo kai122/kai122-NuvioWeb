@@ -14,7 +14,7 @@
 //   merges what the device sends into what's stored and returns the result.
 // - POST /cast/send  { profile, device, name, playback, startAt }
 //   -> { ok: true, tv }  "Play on TV": the iPad leaves one stream for the TV.
-//   tv says whether a TV on the account asked in the last 15 s.
+//   tv says whether a TV on the account and profile asked in the last 15 s.
 // - POST /cast/poll  { profile, device, name } -> { item: { id, startAt, playback } | null }
 //   a TV asks every few seconds and gets the newest item it hasn't taken.
 // - GET /health -> "ok"
@@ -326,26 +326,37 @@ export function castSend(room, item, now) {
   return r;
 }
 
-// A TV asks: notes it as seen and hands it the newest item for its profile
-// that it didn't send and hasn't taken yet. Each TV takes an item once.
+// A TV asks: notes it as seen (with its profile) and hands it the newest item
+// for its profile that it didn't send and hasn't taken yet. Each TV takes an
+// item once. Taking one also marks every older item for that profile as
+// taken by this TV, so it never plays an older item after a newer one.
 export function castPoll(room, { device, profile, name }, now) {
   const r = castPrune(room, now);
-  r.tvs[device] = { at: now, name: str(name, 40) };
+  r.tvs[device] = { at: now, name: str(name, 40), profile };
   const ids = Object.keys(r.tvs).sort((a, b) => (r.tvs[b]?.at || 0) - (r.tvs[a]?.at || 0));
   for (const id of ids.slice(MAX_TVS)) delete r.tvs[id];
+  const takeBy = (it) => {
+    const taken = Array.isArray(it.taken) ? it.taken : [];
+    return taken.includes(device) ? it : { ...it, taken: [...taken, device].slice(-MAX_TVS) };
+  };
   for (let i = r.items.length - 1; i >= 0; i -= 1) {
     const it = r.items[i];
     const taken = Array.isArray(it.taken) ? it.taken : [];
     if (it.profile !== profile || it.from === device || taken.includes(device)) continue;
-    r.items[i] = { ...it, taken: [...taken, device].slice(-MAX_TVS) };
+    for (let j = 0; j <= i; j += 1) {
+      if (r.items[j].profile === profile) r.items[j] = takeBy(r.items[j]);
+    }
     return { room: r, item: r.items[i] };
   }
   return { room: r, item: null };
 }
 
-// Whether any TV on the account asked in the last 15 s.
-export function tvSeenWithin(room, now, ms = TV_SEEN_MS) {
-  return Object.values(roomOf(room).tvs).some((t) => now - (Number(t?.at) || 0) <= ms);
+// Whether a TV on the account asked in the last 15 s. With a profile, only
+// TVs on that profile count (a TV on another profile ignores the item).
+export function tvSeenWithin(room, now, profile, ms = TV_SEEN_MS) {
+  return Object.values(roomOf(room).tvs).some(
+    (t) => now - (Number(t?.at) || 0) <= ms && (profile === undefined || t?.profile === profile)
+  );
 }
 
 // The Durable Object holding one account's room. The worker checks the
@@ -397,7 +408,7 @@ export class CastRoom {
       const next = castSend(room, body.item, now);
       await this.save(next);
       await this.schedule(next);
-      return json({ ok: true, tv: tvSeenWithin(next, now) }, 200, "");
+      return json({ ok: true, tv: tvSeenWithin(next, now, body.item.profile) }, 200, "");
     }
 
     if (url.pathname === "/poll" && isObject(body)) {
@@ -409,6 +420,7 @@ export class CastRoom {
         item ||
         next.items.length !== this.saved.items.length ||
         !before ||
+        before.profile !== body.profile ||
         now - (Number(before.at) || 0) > TV_SAVE_MS;
       if (changed) await this.save(next);
       else this.room = next;

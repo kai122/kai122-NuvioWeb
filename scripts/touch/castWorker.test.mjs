@@ -141,9 +141,44 @@ test("tvSeenWithin is true right after a poll and false 16 s later", () => {
   let room = castSend(null, item(), t0);
   assert.equal(tvSeenWithin(room, t0), false);
   room = castPoll(room, { device: tv, profile: 1, name: "TV" }, t0).room;
-  assert.deepEqual(room.tvs[tv], { at: t0, name: "TV" });
+  assert.deepEqual(room.tvs[tv], { at: t0, name: "TV", profile: 1 });
   assert.equal(tvSeenWithin(room, t0 + 1000), true);
   assert.equal(tvSeenWithin(room, t0 + 16000), false);
+});
+
+test("a TV that takes the newest item never gets an older one after it", () => {
+  let room = null;
+  for (const name of ["A", "B"]) {
+    const it = item();
+    it.playback = { ...it.playback, name };
+    room = castSend(room, it, t0 + (name === "A" ? 0 : 1000));
+  }
+  let r = castPoll(room, { device: tv, profile: 1, name: "TV" }, t0 + 2000);
+  assert.equal(r.item.playback.name, "B");
+  r = castPoll(r.room, { device: tv, profile: 1, name: "TV" }, t0 + 5000);
+  assert.equal(r.item, null);
+  // Another TV still gets the newest one.
+  r = castPoll(r.room, { device: tv2, profile: 1, name: "TV 2" }, t0 + 5000);
+  assert.equal(r.item.playback.name, "B");
+});
+
+test("taking an item leaves older items for other profiles alone", () => {
+  let room = castSend(null, { ...item(), profile: 2 }, t0);
+  room = castSend(room, item(), t0 + 1000);
+  let r = castPoll(room, { device: tv, profile: 1, name: "TV" }, t0 + 2000);
+  assert.equal(r.item.profile, 1);
+  r = castPoll(r.room, { device: tv, profile: 2, name: "TV" }, t0 + 3000);
+  assert.equal(r.item.profile, 2);
+});
+
+test("tvSeenWithin counts only TVs on the sender's profile", () => {
+  const room = castPoll(null, { device: tv, profile: 2, name: "TV" }, t0).room;
+  assert.equal(tvSeenWithin(room, t0 + 1000, 1), false);
+  assert.equal(tvSeenWithin(room, t0 + 1000, 2), true);
+  // A TV that switches profile counts for the new one only.
+  const moved = castPoll(room, { device: tv, profile: 1, name: "TV" }, t0 + 2000).room;
+  assert.equal(tvSeenWithin(moved, t0 + 3000, 1), true);
+  assert.equal(tvSeenWithin(moved, t0 + 3000, 2), false);
 });
 
 test("the room remembers at most 8 TVs, newest first", () => {
@@ -287,6 +322,9 @@ test("the iPad sends, the TV on the same account gets it once", async () => {
   // The TV polled just now, so the next send says a TV is open.
   res = await worker.fetch(req("/cast/send", sendBody()), env);
   assert.deepEqual(await res.json(), { ok: true, tv: true });
+  // A send for another profile doesn't count that TV.
+  res = await worker.fetch(req("/cast/send", sendBody({ profile: 2 })), env);
+  assert.deepEqual(await res.json(), { ok: true, tv: false });
 });
 
 test("CastRoom keeps the room in storage and doesn't write on every quiet poll", async () => {

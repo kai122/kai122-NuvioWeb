@@ -272,18 +272,25 @@ export function renderStreams() {
       if (auto) toast(mode === "regex" ? "No stream matched your pattern" : "Pick a stream");
     }
   };
+  let casting = false; // a Play on TV send is under way
   const list = createStreamList(context, {
     onPlay: play,
     onDownload: (choice) => openDownloadSheet(context, choice),
     // Play on TV: starts where this movie or episode stopped, if it did.
+    // One send at a time: a double tap doesn't send the same stream twice.
     onCast: castAvailable()
       ? (choice) => {
+          if (casting) return;
+          casting = true;
           // A source was chosen: stop choosing one automatically.
           decided = true;
           clearTimeout(timer);
           banner.classList.add("is-hidden");
           const saved = store.progressMap()[context.videoId];
-          playOnTv({ ...context, ...choice }, { startAt: saved?.time > 5 ? saved.time : 0 });
+          playOnTv(
+            { ...context, ...choice },
+            { startAt: saved?.time > 5 ? saved.time : 0 }
+          ).finally(() => (casting = false));
         }
       : null,
     onExternal: (url, tryHere, needsPlayer) =>
