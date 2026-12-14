@@ -139,8 +139,10 @@ html.tv .rating-hint {
 /* --- Sizes from the window ----------------------------------------------------
    With CSS zoom, vw and vh are scaled too, so 74vh would be taller than the
    TV. --app-w and --app-h (viewport.js) are already divided by the zoom. */
+/* The layout is 1152 x 648 on a 16:9 TV (zoomFor): a 440 px floor, as 520 px
+   would take 80% of the screen. */
 html.tv .hero {
-  height: max(520px, calc(var(--app-h, 100vh) * 0.74));
+  height: max(440px, calc(var(--app-h, 100vh) * 0.74));
 }
 
 html.tv .hero-logo {
@@ -169,7 +171,7 @@ html.tv .screen-detail.bg-normal .detail-backdrop-img {
 }
 
 html.tv .folder-banner {
-  height: max(calc(var(--app-h, 100vh) * 0.52), 360px);
+  height: max(calc(var(--app-h, 100vh) * 0.52), 330px);
 }
 
 html.tv .folder-banner.is-cover-banner {
@@ -183,4 +185,127 @@ html.tv .downloads-show-poster {
 
 html.tv .screen-downloads .downloads-show-title {
   font-size: clamp(26px, calc(var(--app-w, 100vw) * 0.044), 35px);
+}
+
+/* --- Overscan: TVs crop the picture's edges, so wider side margins and the
+   tab bar higher up. ------------------------------------------------------------ */
+html.tv {
+  --margin: 44px;
+}
+
+html.tv .screen-discover,
+html.tv .screen-library,
+html.tv .screen-downloads {
+  --margin: 36px;
+}
+
+html.tv .tabbar {
+  top: calc(var(--app-h, 100vh) - 28px - var(--safe-bottom, 0px));
+}
+
+/* --- Text big enough to read from the sofa ------------------------------------
+   A 43-inch TV seen from 2 to 3 m: nothing under 14 px. */
+html.tv {
+  --t-label-xs: 14px;
+  --lh-label-xs: 18px;
+  --t-label-sm: 14px;
+  --lh-label-sm: 18px;
+  --t-body-sm: 14px;
+  --lh-body-sm: 20px;
+}
+
+html.tv .poster-title,
+html.tv .stream-line,
+html.tv .settings-sub,
+html.tv .option-hint {
+  font-size: 15px;
+}
+
+html.tv .settings-sub.is-wrap {
+  line-height: 21px;
+}
+
+html.tv .cw-sub,
+html.tv .stream-size,
+html.tv .poster-badge,
+html.tv .player-sub {
+  font-size: 14px;
+}
+
+html.tv .player-time-pill {
+  font-size: 16px;
+}
+
+html.tv .toast {
+  font-size: 17px;
+}
+
+/* Everything else that was 10 to 13 px. */
+html.tv .imdb-mark,
+html.tv .poster-fallback,
+html.tv .poster-year,
+html.tv .cw-chip,
+html.tv .cw-label,
+html.tv .cw-desc,
+html.tv .cw-card.is-poster .cw-title,
+html.tv .cert-box,
+html.tv .episode-count,
+html.tv .episode-chip,
+html.tv .episode-foot,
+html.tv .episode-new,
+html.tv .form-error,
+html.tv .form-hint,
+html.tv .stream-group-title,
+html.tv .player-ends,
+html.tv .player-scrub-label,
+html.tv .player-rating-label,
+html.tv .player-next-count,
+html.tv .subs-col-title,
+html.tv .subs-source,
+html.tv .addon-version,
+html.tv .addon-chip,
+html.tv .addon-meta,
+html.tv .rating-chip,
+html.tv .rating-source,
+html.tv .rating-summary,
+html.tv .rating-tile,
+html.tv .rating-legend,
+html.tv .cast-role,
+html.tv .company-name,
+html.tv .screen-discover .chip,
+html.tv .trailer-year,
+html.tv .entity-kicker,
+html.tv .entity-label,
+html.tv .download-status,
+html.tv .stat-label,
+html.tv .stat-sub,
+html.tv .stat-bar-label,
+html.tv .stat-top-name,
+html.tv .stat-top-time {
+  font-size: 14px;
+}
+
+/* Counts in small bubbles: the bubble grows with the text. */
+html.tv .tab-badge {
+  min-width: 22px;
+  height: 22px;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+html.tv .subs-count {
+  min-width: 24px;
+  height: 24px;
+  font-size: 14px;
+}
+
+/* The "10" inside the skip buttons' arrow: the arrow grows to fit it (the
+   button is 56 px). */
+html.tv .player-skip-icon svg {
+  width: 44px;
+  height: 44px;
+}
+
+html.tv .player-skip-num {
+  font-size: 14px;
 }

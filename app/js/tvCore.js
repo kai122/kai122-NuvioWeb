@@ -139,12 +139,14 @@ export function pickNext(from, candidates, dir) {
   return best ? best.id : null;
 }
 
-// The CSS zoom for a window `width` px wide. Screens 1400 px and wider are
-// drawn at an iPad-like 1280 px width and scaled up to fill the TV.
+// The CSS zoom for a window `width` px wide. Windows 1100 px and wider are
+// drawn at a 1152 px wide layout (1152 x 648 on a 16:9 TV) and scaled to
+// fill the screen, so text reads from the sofa: 1.667 on a 1920 px TV
+// browser, 1.111 on a 1280 px one.
 export function zoomFor(width) {
   const w = Number(width) || 0;
-  if (w < 1400) return 1;
-  return Math.round((w / 1280) * 1000) / 1000;
+  if (w < 1100) return 1;
+  return Math.round((w / 1152) * 1000) / 1000;
 }
 
 // Whether the arrows should pass over a focusable element: it's disabled, or

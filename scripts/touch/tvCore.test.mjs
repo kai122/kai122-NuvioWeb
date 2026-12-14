@@ -158,21 +158,23 @@ test("pickNext gives ties to the earlier candidate", () => {
   assert.equal(pickNext(from, [b, a], "right"), "b");
 });
 
-test("zoomFor draws big screens at an iPad-like 1280 px width", () => {
-  assert.equal(zoomFor(1920), 1.5);
-  assert.equal(zoomFor(3840), 3);
-  assert.equal(zoomFor(2560), 2);
+test("zoomFor draws TV screens at a 1152 px wide layout, so text is bigger", () => {
+  assert.equal(zoomFor(1920), 1.667);
+  assert.equal(zoomFor(1280), 1.111);
+  assert.equal(zoomFor(3840), 3.333);
+  assert.equal(zoomFor(2560), 2.222);
+  assert.equal(zoomFor(1152), 1);
 });
 
-test("zoomFor leaves 1280 px and smaller screens alone", () => {
-  assert.equal(zoomFor(1280), 1);
-  assert.equal(zoomFor(1366), 1);
+test("zoomFor leaves windows narrower than 1100 px alone", () => {
+  assert.equal(zoomFor(1099), 1);
   assert.equal(zoomFor(800), 1);
+  assert.equal(zoomFor(0), 1);
 });
 
 test("zoomFor rounds to 3 decimals", () => {
-  assert.equal(zoomFor(1600), 1.25);
-  assert.equal(zoomFor(1500), 1.172);
+  assert.equal(zoomFor(1600), 1.389);
+  assert.equal(zoomFor(1366), 1.186);
 });
 
 // Home at the app's real sizes (1280 px wide, 20 px margins, rows 78 px
