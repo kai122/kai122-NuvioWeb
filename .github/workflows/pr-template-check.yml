@@ -9,6 +9,10 @@ permissions:
 
 jobs:
   validate_pr_body:
+    # The strict template is for outside contributors. Pull requests opened
+    # from branches in this repository (the owner's own work) skip it, so they
+    # no longer fail and send a "run failed" email every time.
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
 
     steps:
