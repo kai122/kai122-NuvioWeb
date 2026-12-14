@@ -1,0 +1,311 @@
+/* TV mode (tv.js puts class="tv" on <html>): the iPad layout driven by a
+   remote. Every rule is under html.tv, so nothing here touches the iPad.
+   Only CSS that Chrome 100 supports (no :has(), no color-mix()). */
+
+html.tv {
+  /* Focus scrolls the page: keep the row title above a card and the
+     floating tab bar below it in sight. */
+  scroll-padding: 72px 0 110px;
+}
+
+/* The pointer hides while the remote's keys are in use (tv.js adds tv-keys
+   on a key press and takes it off when the pointer moves), so a TV browser
+   in pointer mode never loses its pointer. */
+html.tv.tv-keys,
+html.tv.tv-keys * {
+  cursor: none;
+}
+
+/* The window's measuring box (tv.js). */
+html.tv .tv-probe {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* --- Focus: a thick ring in the theme colour -------------------------------- */
+html.tv :focus,
+html.tv :focus-visible {
+  outline: 4px solid var(--accent, #3185f5);
+  outline-offset: 3px;
+}
+
+/* Full-width rows in cards and sheets: the ring sits inside the row, so the
+   card's rounded clipping doesn't cut it off. */
+html.tv .settings-row:focus,
+html.tv .settings-nav-item:focus,
+html.tv .option:focus,
+html.tv .stream-main:focus,
+html.tv .stream-more:focus,
+html.tv .subs-item:focus,
+html.tv .download-row:focus,
+html.tv .hero:focus,
+html.tv .folder-banner:focus,
+html.tv .search-input:focus,
+html.tv .text-field:focus {
+  outline-offset: -4px;
+}
+
+html.tv .tab:focus {
+  outline-offset: 0;
+}
+
+/* Posters: the ring goes round the artwork, which grows a little. */
+html.tv .poster-card:focus,
+html.tv .download-card-open:focus {
+  outline: none;
+}
+
+html.tv .poster-card:focus .poster-frame,
+html.tv .download-card-open:focus .poster-frame {
+  outline: 4px solid var(--accent, #3185f5);
+  outline-offset: 3px;
+  transform: scale(1.06);
+}
+
+html.tv .cw-card,
+html.tv .episode-card,
+html.tv .trailer-card,
+html.tv .cast-card,
+html.tv .season-poster-tile,
+html.tv .company-card {
+  transition: transform 140ms var(--ease, ease-out);
+}
+
+html.tv .picker-card {
+  transition:
+    opacity 300ms var(--ease, ease-out),
+    transform 140ms var(--ease, ease-out);
+}
+
+html.tv .cw-card:focus,
+html.tv .episode-card:focus,
+html.tv .trailer-card:focus,
+html.tv .cast-card:focus,
+html.tv .season-poster-tile:focus,
+html.tv .company-card:focus,
+html.tv .collection-tile:focus,
+html.tv .picker-card:focus {
+  z-index: 2;
+  transform: scale(1.06);
+}
+
+html.tv .poster-card:focus,
+html.tv .download-card-open:focus {
+  z-index: 2;
+}
+
+/* Rows scroll sideways, which also clips them top and bottom: room for the
+   grown card and its ring, with the same spacing as before. */
+html.tv .row-track {
+  margin-top: -18px;
+  margin-bottom: -18px;
+  padding-top: 18px;
+  padding-bottom: 22px;
+}
+
+html.tv .season-tabs,
+html.tv .folder-tabs {
+  margin-top: -8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+html.tv .season-tabs {
+  margin-bottom: 4px;
+}
+
+html.tv .folder-tabs {
+  margin-bottom: 10px;
+  padding-left: 8px;
+  padding-right: 8px;
+  margin-left: calc(var(--margin) - 8px);
+  margin-right: calc(var(--margin) - 8px);
+}
+
+/* --- Touch-only hints -------------------------------------------------------- */
+html.tv .install-banner,
+html.tv .set-about-install,
+html.tv .sheet-handle,
+html.tv .rating-hint {
+  display: none !important;
+}
+
+/* --- Sizes from the window ----------------------------------------------------
+   With CSS zoom, vw and vh are scaled too, so 74vh would be taller than the
+   TV. --app-w and --app-h (viewport.js) are already divided by the zoom. */
+/* The layout is 1152 x 648 on a 16:9 TV (zoomFor): a 440 px floor, as 520 px
+   would take 80% of the screen. */
+html.tv .hero {
+  height: max(440px, calc(var(--app-h, 100vh) * 0.74));
+}
+
+html.tv .hero-logo {
+  max-width: min(380px, calc(var(--app-w, 100vw) * 0.5));
+}
+
+html.tv .detail-body {
+  padding-top: max(calc(var(--app-h, 100vh) * 0.38), 260px);
+}
+
+html.tv .detail-logo {
+  max-width: min(380px, calc(var(--app-w, 100vw) * 0.6));
+}
+
+html.tv .sheet,
+html.tv .player-modal {
+  max-height: calc(var(--app-h, 100vh) * 0.78);
+}
+
+html.tv .streams-panel {
+  width: min(690px, calc(var(--app-w, 100vw) * 0.58));
+}
+
+html.tv .screen-detail.bg-normal .detail-backdrop-img {
+  height: calc(var(--app-h, 100vh) * 0.62);
+}
+
+html.tv .folder-banner {
+  height: max(calc(var(--app-h, 100vh) * 0.52), 330px);
+}
+
+html.tv .folder-banner.is-cover-banner {
+  height: auto;
+  max-height: calc(var(--app-h, 100vh) * 0.46);
+}
+
+html.tv .downloads-show-poster {
+  width: clamp(92px, calc(var(--app-w, 100vw) * 0.16), 150px);
+}
+
+html.tv .screen-downloads .downloads-show-title {
+  font-size: clamp(26px, calc(var(--app-w, 100vw) * 0.044), 35px);
+}
+
+/* --- Overscan: TVs crop the picture's edges, so wider side margins and the
+   tab bar higher up. ------------------------------------------------------------ */
+html.tv {
+  --margin: 44px;
+}
+
+html.tv .screen-discover,
+html.tv .screen-library,
+html.tv .screen-downloads {
+  --margin: 36px;
+}
+
+html.tv .tabbar {
+  top: calc(var(--app-h, 100vh) - 28px - var(--safe-bottom, 0px));
+}
+
+/* --- Text big enough to read from the sofa ------------------------------------
+   A 43-inch TV seen from 2 to 3 m: nothing under 14 px. */
+html.tv {
+  --t-label-xs: 14px;
+  --lh-label-xs: 18px;
+  --t-label-sm: 14px;
+  --lh-label-sm: 18px;
+  --t-body-sm: 14px;
+  --lh-body-sm: 20px;
+}
+
+html.tv .poster-title,
+html.tv .stream-line,
+html.tv .settings-sub,
+html.tv .option-hint {
+  font-size: 15px;
+}
+
+html.tv .settings-sub.is-wrap {
+  line-height: 21px;
+}
+
+html.tv .cw-sub,
+html.tv .stream-size,
+html.tv .poster-badge,
+html.tv .player-sub {
+  font-size: 14px;
+}
+
+html.tv .player-time-pill {
+  font-size: 16px;
+}
+
+html.tv .toast {
+  font-size: 17px;
+}
+
+/* Everything else that was 10 to 13 px. */
+html.tv .imdb-mark,
+html.tv .poster-fallback,
+html.tv .poster-year,
+html.tv .cw-chip,
+html.tv .cw-label,
+html.tv .cw-desc,
+html.tv .cw-card.is-poster .cw-title,
+html.tv .cert-box,
+html.tv .episode-count,
+html.tv .episode-chip,
+html.tv .episode-foot,
+html.tv .episode-new,
+html.tv .form-error,
+html.tv .form-hint,
+html.tv .stream-group-title,
+html.tv .player-ends,
+html.tv .player-scrub-label,
+html.tv .player-rating-label,
+html.tv .player-next-count,
+html.tv .subs-col-title,
+html.tv .subs-source,
+html.tv .addon-version,
+html.tv .addon-chip,
+html.tv .addon-meta,
+html.tv .rating-chip,
+html.tv .rating-source,
+html.tv .rating-summary,
+html.tv .rating-tile,
+html.tv .rating-legend,
+html.tv .cast-role,
+html.tv .company-name,
+html.tv .screen-discover .chip,
+html.tv .trailer-year,
+html.tv .entity-kicker,
+html.tv .entity-label,
+html.tv .download-status,
+html.tv .stat-label,
+html.tv .stat-sub,
+html.tv .stat-bar-label,
+html.tv .stat-top-name,
+html.tv .stat-top-time {
+  font-size: 14px;
+}
+
+/* Counts in small bubbles: the bubble grows with the text. */
+html.tv .tab-badge {
+  min-width: 22px;
+  height: 22px;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+html.tv .subs-count {
+  min-width: 24px;
+  height: 24px;
+  font-size: 14px;
+}
+
+/* The "10" inside the skip buttons' arrow: the arrow grows to fit it (the
+   button is 56 px). */
+html.tv .player-skip-icon svg {
+  width: 44px;
+  height: 44px;
+}
+
+html.tv .player-skip-num {
+  font-size: 14px;
+}

@@ -8,6 +8,14 @@ export function closeAllSheets() {
   [...openSheets].forEach((sheet) => sheet.close());
 }
 
+// The sheet on top (the last one opened that is still open), or null. Its
+// `panel` is the sheet element and `close()` closes it.
+export function topSheet() {
+  let top = null;
+  openSheets.forEach((sheet) => (top = sheet));
+  return top;
+}
+
 export function openSheet({ title, content, onClose } = {}) {
   const panel = h(
     "div.sheet",

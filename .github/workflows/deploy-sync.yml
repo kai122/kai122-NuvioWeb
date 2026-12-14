@@ -67,3 +67,9 @@ jobs:
             -d '{"profile":1,"device":"deploy-check-0000"}' "$SYNC_URL/sync" || true)
           echo "made-up sign-in: $code $(cat /tmp/answer)"
           [ "$code" = "401" ] || { echo "::error::the sign-in check didn't work as expected"; exit 1; }
+          # Play on TV checks the sign-in the same way.
+          code=$(curl -s -o /tmp/answer -w "%{http_code}" -m 30 -X POST -H "Origin: $APP_ORIGIN" \
+            -H "Content-Type: application/json" -H "Authorization: Bearer not-a-real-token" \
+            -d '{"profile":1,"device":"deploy-check-0000"}' "$SYNC_URL/cast/poll" || true)
+          echo "made-up sign-in on /cast/poll: $code $(cat /tmp/answer)"
+          [ "$code" = "401" ] || { echo "::error::Play on TV's sign-in check didn't work as expected"; exit 1; }

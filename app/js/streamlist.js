@@ -5,6 +5,8 @@ import { fetchStreams } from "./addons.js";
 import { pref } from "./prefs.js";
 import { navigate } from "./router.js";
 import { toast } from "./sheet.js";
+import { isTvMode } from "./tvCore.js";
+import { tvOrder } from "./playbackCore.js";
 
 export function streamLines(stream) {
   const text = [stream.title, stream.description].filter(Boolean).join("\n");
@@ -64,8 +66,9 @@ export function mkvToPlayerApp() {
 
 // Picks the stream to auto-play from the add-on groups, or null.
 // mode: "first" | "regex"; bingeGroup: prefer the same source as last episode.
+// On a TV, sources without Dolby Vision or AV1 come first when there are any.
 export function autoPick(groups, { mode, pattern = "", bingeGroup = "" }) {
-  const playable = groups.flatMap((group) =>
+  let playable = groups.flatMap((group) =>
     group.streams
       .filter(
         (stream) =>
@@ -76,6 +79,7 @@ export function autoPick(groups, { mode, pattern = "", bingeGroup = "" }) {
       .map((stream) => ({ stream, addon: group.addon }))
   );
   if (!playable.length) return null;
+  if (isTvMode()) playable = tvOrder(playable);
   if (bingeGroup) {
     const same = playable.find((p) => p.stream.behaviorHints?.bingeGroup === bingeGroup);
     if (same) return same;
@@ -109,9 +113,10 @@ export function choiceFor({ stream, addon }) {
 // onPlay({ url, streamTitle, addonName, bingeGroup, stream });
 // onExternal(url, tryHere) where tryHere() plays it in the app anyway.
 // onUpdate(groups, done) runs after each add-on answers.
+// onCast(choice), when given, adds a "Play on TV" button to each playable row.
 export function createStreamList(
   context,
-  { onPlay, onExternal, onUpdate, onDownload, currentUrl = "" }
+  { onPlay, onExternal, onUpdate, onDownload, onCast, currentUrl = "" }
 ) {
   const chips = h("div.stream-chips");
   const list = h("div.stream-list");
@@ -222,6 +227,17 @@ export function createStreamList(
               : null
         )
       ),
+      playUrl && !isAction && onCast
+        ? h(
+            "button.stream-more.stream-cast",
+            {
+              type: "button",
+              "aria-label": "Play on TV",
+              onclick: () => onCast(choiceFor({ stream, addon }))
+            },
+            icon("tv", 20)
+          )
+        : null,
       playUrl && !isAction && onDownload && !/m3u8|\/hls\//i.test(playUrl)
         ? h(
             "button.stream-more.stream-download",

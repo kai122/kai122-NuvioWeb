@@ -27,8 +27,11 @@ import { runAutoLibrary } from "./smart.js";
 import { renderStats } from "./screens/stats.js";
 import { refreshEpisodeNews, newEpisodeList } from "./episodeNews.js";
 import { pullCompanion } from "./services/companionSync.js";
+import { startCastReceiver } from "./services/cast.js";
 import { watchViewport } from "./viewport.js";
+import { initTvMode } from "./tv.js";
 
+initTvMode();
 watchViewport();
 
 const TAB_ROUTES = new Set(["home", "search", "library", "downloads", "profile"]);
@@ -92,6 +95,10 @@ function build(route) {
           setActiveProfile(profile);
           navigate("home", { replace: true });
           runLaunchTasks();
+          // Launch tasks run once, so a TV signed in on this picker (or in
+          // Settings) after launch starts Play on TV here. Does nothing if
+          // it's already running.
+          startCastReceiver();
         }
       });
     default:
@@ -275,6 +282,8 @@ function runLaunchTasks() {
   }, 3000);
   if (!account()) setTimeout(() => runAutoLibrary().catch(() => {}), 4000);
   syncPushShows({ delay: 8000 });
+  // On the TV: play what the iPad sends with Play on TV.
+  startCastReceiver();
 }
 
 // "New episode" count on the Library tab.
