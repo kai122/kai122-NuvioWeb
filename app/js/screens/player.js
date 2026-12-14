@@ -343,7 +343,8 @@ export function renderPlayer() {
           : tool("external", "Open in another player", () => openExternalSheet(playback.url)),
         tool("info", "Playback info", openInfo)
       );
-      if (document.fullscreenEnabled || document.webkitFullscreenEnabled)
+      // On the TV the whole app is already full screen (the TV start screen).
+      if (!isTvMode() && (document.fullscreenEnabled || document.webkitFullscreenEnabled))
         items.push(tool("fullscreen", "Full screen", toggleFullscreen));
     }
     items.push(

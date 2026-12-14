@@ -8,7 +8,10 @@ import {
   keyAction,
   pickNext,
   remoteSkips,
-  zoomFor
+  zoomFor,
+  fullscreenMethod,
+  isFullscreen,
+  describeKey
 } from "../../app/js/tvCore.js";
 
 const VIDAA =
@@ -255,4 +258,30 @@ test("remoteSkips skips disabled buttons and ones taken out of the tab order", (
   assert.equal(remoteSkips(fakeEl({ disabled: "" })), true);
   assert.equal(remoteSkips(fakeEl({})), false);
   assert.equal(remoteSkips(fakeEl({ tabindex: "0" })), false);
+});
+
+test("fullscreenMethod prefers the standard method and falls back to webkit", () => {
+  const fn = () => {};
+  assert.equal(
+    fullscreenMethod({ requestFullscreen: fn, webkitRequestFullscreen: fn }),
+    "requestFullscreen"
+  );
+  assert.equal(fullscreenMethod({ webkitRequestFullscreen: fn }), "webkitRequestFullscreen");
+  assert.equal(fullscreenMethod({ webkitRequestFullScreen: fn }), "webkitRequestFullScreen");
+  assert.equal(fullscreenMethod({}), null);
+  assert.equal(fullscreenMethod(null), null);
+});
+
+test("isFullscreen reads the standard and webkit properties", () => {
+  assert.equal(isFullscreen({ fullscreenElement: {} }), true);
+  assert.equal(isFullscreen({ webkitFullscreenElement: {} }), true);
+  assert.equal(isFullscreen({ fullscreenElement: null }), false);
+  assert.equal(isFullscreen(null), false);
+});
+
+test("describeKey names the key and its code", () => {
+  assert.equal(describeKey({ key: "ArrowDown", keyCode: 40 }), "ArrowDown (40)");
+  assert.equal(describeKey({ key: "Unidentified", keyCode: 427 }), "427");
+  assert.equal(describeKey({ keyCode: 13 }), "13");
+  assert.equal(describeKey({}), "unknown");
 });

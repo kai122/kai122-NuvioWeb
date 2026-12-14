@@ -7,10 +7,19 @@
 // Nothing here runs unless TV mode is on. Keep this file free of syntax
 // newer than Chrome 100. It must not import viewport.js (viewport.js imports
 // this file).
-import { isTvMode, isTvUserAgent, keyAction, pickNext, remoteSkips, zoomFor } from "./tvCore.js";
+import {
+  isFullscreen,
+  isTvMode,
+  isTvUserAgent,
+  keyAction,
+  pickNext,
+  remoteSkips,
+  zoomFor
+} from "./tvCore.js";
 import { pref, setPref } from "./prefs.js";
 import { back, onRoute, parseRoute } from "./router.js";
 import { topSheet } from "./sheet.js";
+import { openStartScreen, startScreenKey } from "./tvStart.js";
 
 export { isTvMode };
 
@@ -291,6 +300,8 @@ function onKey(event) {
     !active.value
   )
     action = "back";
+  // The start screen (full screen on OK) takes every key while it's up.
+  if (startScreenKey(event, action)) return;
   if (!action) return;
   const once = action !== "up" && action !== "down" && action !== "left" && action !== "right";
   const repeat = !!event.repeat && once && action !== "ff" && action !== "rw";
@@ -448,6 +459,23 @@ function watchSheets() {
 function watchPointer() {
   let x = null;
   let y = null;
+  // With the TV browser's pointer, what it points at gets the focus ring, as
+  // the arrows would give it (not text boxes: that opens the keyboard).
+  document.addEventListener(
+    "mouseover",
+    (event) => {
+      if (root.classList.contains("tv-keys")) return;
+      const target = event.target && event.target.closest ? event.target.closest(FOCUSABLE) : null;
+      if (!target || target === document.activeElement || isTyping(target)) return;
+      if (remoteSkips(target) || target.closest("[inert], .tv-start")) return;
+      try {
+        target.focus({ preventScroll: true });
+      } catch (_) {
+        /* ignore */
+      }
+    },
+    true
+  );
   window.addEventListener(
     "keydown",
     () => {
@@ -494,7 +522,22 @@ export function initTvMode() {
   );
   onRoute(onRouteChange);
   watchSheets();
-  // The first page (shown at launch, after the splash).
-  lastRouteSeq = ++seq;
-  focusPage(null, null, lastRouteSeq);
+  // The first page (shown at launch, after the splash), once the start
+  // screen has put Nuvio full screen. Leaving full screen brings it back.
+  const focusFirst = () => {
+    lastRouteSeq = ++seq;
+    focusPage(null, null, lastRouteSeq);
+  };
+  openStartScreen(focusFirst);
+  const onFullscreenChange = () => {
+    if (isFullscreen(document)) return;
+    // Back to where focus was once it's full screen again.
+    const was = document.activeElement;
+    openStartScreen(() => {
+      if (was && was !== document.body && was.isConnected) focusEl(was);
+      else focusFirst();
+    });
+  };
+  document.addEventListener("fullscreenchange", onFullscreenChange);
+  document.addEventListener("webkitfullscreenchange", onFullscreenChange);
 }
