@@ -332,3 +332,80 @@ html.tv .signin-qr {
 html.tv .signin-code {
   font-size: 16px;
 }
+
+/* --- App feel: no scroll bars, no bounce ------------------------------------ */
+/* The page still scrolls (the arrows, and the channel buttons in the TV
+   browser's pointer mode), it just shows no bars. */
+html.tv,
+html.tv * {
+  scrollbar-width: none;
+}
+
+html.tv ::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html.tv,
+html.tv body {
+  overscroll-behavior: none;
+}
+
+/* --- Start screen (tvStart.js): OK goes full screen ------------------------- */
+html.tv .tv-start {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0e0e0f;
+  transition: opacity 250ms var(--ease, ease-out);
+}
+
+html.tv .tv-start.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+html.tv .tv-start-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 26px;
+  max-width: 560px;
+  text-align: center;
+}
+
+html.tv .tv-start-logo {
+  width: 240px;
+}
+
+html.tv .tv-start-button {
+  min-width: 300px;
+  justify-content: center;
+}
+
+html.tv .tv-start-hint {
+  margin: 0;
+  color: var(--text-2, rgba(255, 255, 255, 0.7));
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+/* A small line about the screen and the last key, for photos of problems. */
+html.tv .tv-start-info {
+  position: absolute;
+  right: var(--margin, 44px);
+  bottom: 28px;
+  left: var(--margin, 44px);
+  margin: 0;
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 14px;
+  text-align: center;
+}

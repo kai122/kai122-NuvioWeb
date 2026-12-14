@@ -154,3 +154,28 @@ export function zoomFor(width) {
 export function remoteSkips(el) {
   return el.hasAttribute("disabled") || el.getAttribute("tabindex") === "-1";
 }
+
+// The name of the method that puts `el` into full screen in this browser
+// (TV browsers may only have the older webkit one), or null.
+export function fullscreenMethod(el) {
+  if (!el) return null;
+  const names = ["requestFullscreen", "webkitRequestFullscreen", "webkitRequestFullScreen"];
+  for (let i = 0; i < names.length; i += 1) {
+    if (typeof el[names[i]] === "function") return names[i];
+  }
+  return null;
+}
+
+// Whether `doc` is showing something full screen.
+export function isFullscreen(doc) {
+  return !!(doc && (doc.fullscreenElement || doc.webkitFullscreenElement));
+}
+
+// A short label for a key press, for the TV start screen's info line:
+// "ArrowDown (40)", or just the code when the browser gives no name.
+export function describeKey(event) {
+  const key = event && event.key;
+  const code = event && event.keyCode;
+  if (key && key !== "Unidentified") return code ? `${key} (${code})` : key;
+  return code ? String(code) : "unknown";
+}
