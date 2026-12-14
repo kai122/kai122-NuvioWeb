@@ -409,3 +409,42 @@ html.tv .tv-start-info {
   font-size: 14px;
   text-align: center;
 }
+
+/* --- Pointer mode: Back and Next buttons on rows (tvPointer.js) ------------- */
+html.tv .tv-rail-host {
+  position: relative;
+}
+
+html.tv .tv-rail-arrow {
+  position: absolute;
+  z-index: 5;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: rgba(14, 14, 15, 0.82);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+  color: #fff;
+}
+
+html.tv .tv-rail-arrow.is-left {
+  transform: translate(8px, -50%);
+}
+
+html.tv .tv-rail-arrow.is-right {
+  transform: translate(calc(-100% - 8px), -50%);
+}
+
+html.tv .tv-rail-arrow.is-shown {
+  display: flex;
+}
+
+html.tv .tv-rail-arrow:hover {
+  background: var(--accent, #3185f5);
+}
+
+html.tv.tv-keys .tv-rail-arrow {
+  display: none;
+}

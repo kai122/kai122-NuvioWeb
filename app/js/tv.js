@@ -20,6 +20,7 @@ import { pref, setPref } from "./prefs.js";
 import { back, onRoute, parseRoute } from "./router.js";
 import { topSheet } from "./sheet.js";
 import { openStartScreen, startScreenKey } from "./tvStart.js";
+import { initPointerRails } from "./tvPointer.js";
 
 export { isTvMode };
 
@@ -512,6 +513,7 @@ export function initTvMode() {
   window.addEventListener("resize", applyZoom);
   window.addEventListener("keydown", onKey, true);
   watchPointer();
+  initPointerRails();
   document.addEventListener(
     "focusin",
     (event) => {
