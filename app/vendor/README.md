@@ -22,3 +22,8 @@
   from "@sentry/browser"`, `--bundle --format=esm --minify --target=es2020`).
   Licensed under the MIT License (`sentry.LICENSE.txt`). Loaded by
   `js/sentry.js` after the app starts, on the live site only.
+- `qrcode.mjs`: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator)
+  by Kazuhiko Arase, MIT License (licence text in the file's header). It is the
+  repo's own `assets/libs/qrcode-generator.js`, unmodified, with
+  `export default qrcode;` added at the end so it loads as an ES module. Used by
+  `js/qr.js` for the QR code on the TV's sign-in screen; loaded only on the TV.
