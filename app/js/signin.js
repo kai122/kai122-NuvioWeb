@@ -2,6 +2,7 @@
 import { h, icon, fill, safeHttpUrl } from "./dom.js";
 import { openSheet, toast } from "./sheet.js";
 import { isTvMode } from "./tvCore.js";
+import { qrDataUrl } from "./qr.js";
 import { startCastReceiver } from "./services/cast.js";
 import {
   startSignIn,
@@ -50,15 +51,28 @@ export function openSignIn({ onDone, onFail } = {}) {
   startSignIn()
     .then(async (s) => {
       session = s;
+      const link = safeHttpUrl(s.url) || "https://nuvio.tv/tv-login";
+      // On the TV: a QR code the iPad camera can open, beside the typed code.
+      const qr = tv ? h("img.signin-qr", { alt: "QR code to approve this sign-in" }) : null;
+      if (qr) {
+        body.classList.add("has-qr");
+        qrDataUrl(link)
+          .then((src) => (qr.src = src))
+          .catch(() => {
+            qr.remove();
+            body.classList.remove("has-qr");
+          });
+      }
       fill(
         body,
+        qr,
         h("div.signin-code", {}, s.code),
         tv
           ? null
           : h(
               "a.play-button.is-wide",
               {
-                href: safeHttpUrl(s.url) || "https://nuvio.tv/tv-login",
+                href: link,
                 target: "_blank",
                 rel: "noopener noreferrer"
               },
@@ -69,7 +83,7 @@ export function openSignIn({ onDone, onFail } = {}) {
           "p.form-hint",
           {},
           tv
-            ? "On your iPad or phone, open nuvio.tv/tv-login and enter this code."
+            ? "Point your iPad or phone camera at the QR code to approve. Or open nuvio.tv/tv-login there and enter the code."
             : "Or open nuvio.tv/tv-login on your phone. Come back here once you've approved."
         ),
         status

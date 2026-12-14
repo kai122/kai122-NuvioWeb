@@ -309,3 +309,26 @@ html.tv .player-skip-icon svg {
 html.tv .player-skip-num {
   font-size: 14px;
 }
+
+/* Sign-in: a QR code the iPad camera can open, beside the typed code (white
+   behind it so phones can read it on the dark sheet). Side by side keeps the
+   sheet short enough for a 648 px tall TV layout. */
+html.tv .signin-body.has-qr {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  column-gap: 22px;
+  align-content: start;
+}
+html.tv .signin-qr {
+  grid-row: 1 / span 3;
+  width: 190px;
+  height: 190px;
+  padding: 10px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background: #fff;
+  image-rendering: pixelated;
+}
+html.tv .signin-code {
+  font-size: 16px;
+}
