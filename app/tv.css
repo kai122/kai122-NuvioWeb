@@ -3,13 +3,16 @@
    Only CSS that Chrome 100 supports (no :has(), no color-mix()). */
 
 html.tv {
-  cursor: none;
   /* Focus scrolls the page: keep the row title above a card and the
      floating tab bar below it in sight. */
   scroll-padding: 72px 0 110px;
 }
 
-html.tv * {
+/* The pointer hides while the remote's keys are in use (tv.js adds tv-keys
+   on a key press and takes it off when the pointer moves), so a TV browser
+   in pointer mode never loses its pointer. */
+html.tv.tv-keys,
+html.tv.tv-keys * {
   cursor: none;
 }
 

@@ -146,3 +146,9 @@ export function zoomFor(width) {
   if (w < 1400) return 1;
   return Math.round((w / 1280) * 1000) / 1000;
 }
+
+// Whether the arrows should pass over a focusable element: it's disabled, or
+// it was taken out of the tab order (tabindex="-1", like the hero's dots).
+export function remoteSkips(el) {
+  return el.hasAttribute("disabled") || el.getAttribute("tabindex") === "-1";
+}

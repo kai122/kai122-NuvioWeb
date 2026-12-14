@@ -329,7 +329,8 @@ export function renderPlayer() {
       audioTracks().length > 1 ? tool("audio", "Audio", openAudio) : null,
       offline ? null : tool("layers", "Sources", openSources),
       castAvailable() && canCast(playback) ? tool("tv", "Play on TV", sendToTv) : null,
-      !offline && canDownloadUrl(playback.url)
+      // No downloads on the TV.
+      !offline && !isTvMode() && canDownloadUrl(playback.url)
         ? tool("download", "Download to watch offline", () =>
             openDownloadSheet(playback, { ...playback, stream: playback.stream })
           )

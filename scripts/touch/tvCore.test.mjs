@@ -2,7 +2,14 @@
 // browser, mapping remote keys and picking the next card to focus.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isTvMode, isTvUserAgent, keyAction, pickNext, zoomFor } from "../../app/js/tvCore.js";
+import {
+  isTvMode,
+  isTvUserAgent,
+  keyAction,
+  pickNext,
+  remoteSkips,
+  zoomFor
+} from "../../app/js/tvCore.js";
 
 const VIDAA =
   "Mozilla/5.0 (Linux; VIDAA/7.0(Hisense;SmartTV;65U7N;MT9618/V0000.07.00A.N0101;FHD)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.230 Safari/537.36 Odin/120.6099.4.10";
@@ -230,4 +237,20 @@ test("pickNext only goes to a row's See all button from a card under it", () => 
   assert.equal(pickNext(rectOf(cards, "p9"), cards, "up"), "more");
   assert.equal(pickNext(more.rect, cards, "up"), "cw1");
   assert.equal(pickNext(more.rect, cards, "down"), "p9");
+});
+
+// A stand-in for an element: only the attributes remoteSkips reads.
+function fakeEl(attrs) {
+  return {
+    hasAttribute: (name) => Object.prototype.hasOwnProperty.call(attrs, name),
+    getAttribute: (name) => (Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null)
+  };
+}
+
+test("remoteSkips skips disabled buttons and ones taken out of the tab order", () => {
+  // The hero's dots are buttons with tabindex="-1": the arrows must not land on them.
+  assert.equal(remoteSkips(fakeEl({ tabindex: "-1" })), true);
+  assert.equal(remoteSkips(fakeEl({ disabled: "" })), true);
+  assert.equal(remoteSkips(fakeEl({})), false);
+  assert.equal(remoteSkips(fakeEl({ tabindex: "0" })), false);
 });

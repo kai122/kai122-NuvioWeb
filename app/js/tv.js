@@ -7,7 +7,7 @@
 // Nothing here runs unless TV mode is on. Keep this file free of syntax
 // newer than Chrome 100. It must not import viewport.js (viewport.js imports
 // this file).
-import { isTvMode, isTvUserAgent, keyAction, pickNext, zoomFor } from "./tvCore.js";
+import { isTvMode, isTvUserAgent, keyAction, pickNext, remoteSkips, zoomFor } from "./tvCore.js";
 import { pref, setPref } from "./prefs.js";
 import { back, onRoute, parseRoute } from "./router.js";
 import { topSheet } from "./sheet.js";
@@ -107,7 +107,8 @@ function focusables(scope) {
   const nodes = scope.querySelectorAll(FOCUSABLE);
   for (let i = 0; i < nodes.length; i += 1) {
     const el = nodes[i];
-    if (el.hasAttribute("disabled")) continue;
+    // Disabled, or out of the tab order (the hero's dots match "button").
+    if (remoteSkips(el)) continue;
     if (el.closest("[inert], [aria-hidden='true'], .is-closing")) continue;
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) continue;
@@ -294,15 +295,20 @@ function onKey(event) {
   const once = action !== "up" && action !== "down" && action !== "left" && action !== "right";
   const repeat = !!event.repeat && once && action !== "ff" && action !== "rw";
 
-  // The player handles the remote itself.
-  if (parseRoute().name === "play") {
+  const dir = !once ? action : null;
+  // The player handles the remote itself, unless a sheet is open over it
+  // (Download, Other players): then the arrows, OK and Back work the sheet
+  // like anywhere else, and only the media keys reach the player.
+  if (
+    parseRoute().name === "play" &&
+    (!topSheet() || (!dir && action !== "ok" && action !== "back"))
+  ) {
     event.preventDefault();
     event.stopPropagation();
     if (!repeat) window.dispatchEvent(new CustomEvent("nuvio:tvkey", { detail: { action } }));
     return;
   }
 
-  const dir = !once ? action : null;
   // A slider takes Left and Right itself.
   if (
     (dir === "left" || dir === "right") &&
@@ -436,6 +442,31 @@ function watchSheets() {
   observer.observe(document.body, { childList: true });
 }
 
+// The pointer hides while the keys are in use and comes back when it moves.
+// Chrome sends a mousemove without movement after a scroll: only a real move
+// (a new screen position since the last one) shows the pointer.
+function watchPointer() {
+  let x = null;
+  let y = null;
+  window.addEventListener(
+    "keydown",
+    () => {
+      if (!root.classList.contains("tv-keys")) root.classList.add("tv-keys");
+    },
+    true
+  );
+  window.addEventListener(
+    "mousemove",
+    (event) => {
+      const moved = x !== null && (event.screenX !== x || event.screenY !== y);
+      x = event.screenX;
+      y = event.screenY;
+      if (moved && root.classList.contains("tv-keys")) root.classList.remove("tv-keys");
+    },
+    { capture: true, passive: true }
+  );
+}
+
 // Turns TV mode on when the setting (or Auto on a TV browser) says so.
 // Call once at launch, before the tab bar is made.
 export function initTvMode() {
@@ -452,6 +483,7 @@ export function initTvMode() {
   applyZoom();
   window.addEventListener("resize", applyZoom);
   window.addEventListener("keydown", onKey, true);
+  watchPointer();
   document.addEventListener(
     "focusin",
     (event) => {
