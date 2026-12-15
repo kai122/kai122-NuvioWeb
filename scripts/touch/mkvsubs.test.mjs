@@ -4,7 +4,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
-import { extractMkvSubtitles, cuesToSrt, cleanCueText } from "../../app/js/mkvsubs.js";
+import {
+  extractMkvSubtitles,
+  listMkvSubtitleTracks,
+  cuesToSrt,
+  cleanCueText
+} from "../../app/js/mkvsubs.js";
 import { parseAnySubtitles } from "../../app/js/subtitles.js";
 
 const enc = new TextEncoder();
@@ -178,4 +183,31 @@ test("ASS styling and drawings are dropped", () => {
     "Hi,you there"
   );
   assert.equal(cleanCueText("srt", "  one \r\n\n two "), "one\ntwo");
+});
+
+test("the built-in subtitle list is read from the start of the file only", async () => {
+  const buf = file();
+  let furthest = 0;
+  const readAt = async (pos, len) => {
+    furthest = Math.max(furthest, pos);
+    return new Uint8Array(buf.subarray(pos, pos + len));
+  };
+  const list = await listMkvSubtitleTracks(readAt, buf.length);
+  assert.deepEqual(
+    list.map((t) => [t.lang, t.forced]),
+    [
+      ["eng", false],
+      ["fre", false],
+      ["spa", true],
+      ["ita", false]
+    ]
+  );
+  assert.equal(list[1].name, "Full");
+  // Nothing past the first read: the clusters aren't touched.
+  assert.equal(furthest, 0);
+});
+
+test("the built-in subtitle list of something that isn't an MKV is empty", async () => {
+  const buf = Buffer.from("not a matroska file at all, just some text");
+  assert.deepEqual(await listMkvSubtitleTracks(readerFor(buf), buf.length), []);
 });

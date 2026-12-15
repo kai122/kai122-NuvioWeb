@@ -297,6 +297,37 @@ export async function extractMkvSubtitles(readAt, size, { onProgress } = {}) {
   return { tracks: found, skipped: all.filter((t) => t.skipped).length };
 }
 
+// Just the list of text subtitle tracks, read from the start of the file
+// (a few small reads, so it works on a stream too):
+// [{ lang, name, forced }]. The cues themselves are spread through the whole
+// file, so they can only be read from a download (extractMkvSubtitles).
+export async function listMkvSubtitleTracks(readAt, size) {
+  const reader = new Reader(readAt, size);
+  const ebml = await header(reader, 0);
+  if (!ebml || ebml.id !== ID.EBML) return [];
+  const segment = await header(reader, ebml.dataStart + ebml.size);
+  if (!segment || segment.id !== ID.Segment) return [];
+  const segEnd = segment.size < 0 ? size : Math.min(size, segment.dataStart + segment.size);
+  let pos = segment.dataStart;
+  // Tracks comes before the first Cluster; stop there either way.
+  for (let i = 0; i < 64 && pos < segEnd; i += 1) {
+    const h = await header(reader, pos);
+    if (!h || h.id === ID.Cluster || h.size < 0) break;
+    if (h.id === ID.Tracks) {
+      const tracks = await readTracks(reader, h.dataStart, h.dataStart + h.size);
+      return [...tracks.values()]
+        .filter((t) => !t.skipped)
+        .map((t) => ({
+          lang: t.lang === "und" && t.bcp47 ? t.bcp47 : t.lang,
+          name: t.name,
+          forced: t.forced
+        }));
+    }
+    pos = h.dataStart + h.size;
+  }
+  return [];
+}
+
 // Returns where the next top-level element starts.
 async function readCluster(reader, tracks, cluster, segEnd, scale) {
   const end = cluster.size < 0 ? segEnd : cluster.dataStart + cluster.size;
