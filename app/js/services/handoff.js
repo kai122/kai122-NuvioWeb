@@ -34,8 +34,12 @@ const HANDED_EVENT = "nuvio:handedover";
 
 // The TV's Play on TV poll heard that another device took over (sooner
 // than the player's own next report would).
-export function handedOver(name) {
-  window.dispatchEvent(new CustomEvent(HANDED_EVENT, { detail: { name: String(name || "") } }));
+export function handedOver(name, session = "") {
+  window.dispatchEvent(
+    new CustomEvent(HANDED_EVENT, {
+      detail: { name: String(name || ""), session: String(session || "") }
+    })
+  );
 }
 
 async function post(path, payload) {
@@ -72,15 +76,22 @@ export function createHandoffReporter(playback, { onHandedTo }) {
   let busy = false;
   let done = false;
   const usable = () => !done && profile() > 0 && canCast(playback);
+  let again = false; // a forced report waiting for the one in flight
   const onHanded = (event) => {
     if (!sent || done) return;
+    const was = event.detail.session;
+    if (was && was !== session) return; // a note for an earlier player
     done = true;
     onHandedTo(event.detail.name || "other device");
   };
   window.addEventListener(HANDED_EVENT, onHanded);
 
   function report({ position, duration, playing }, force) {
-    if (!usable() || busy) return;
+    if (!usable()) return;
+    if (busy) {
+      if (force) again = true;
+      return;
+    }
     const now = Date.now();
     if (!force && !reportDue(last, { playing }, now)) return;
     last = { at: now, playing };
@@ -108,6 +119,10 @@ export function createHandoffReporter(playback, { onHandedTo }) {
       })
       .finally(() => {
         busy = false;
+        if (again) {
+          again = false;
+          last = null; // the next tick sends at once
+        }
       });
   }
 
@@ -238,7 +253,11 @@ async function peek() {
       /* try again next time */
     }
   }
-  peekTimer = setTimeout(peek, PEEK_MS);
+  // The page may have been hidden and shown again while we waited, which
+  // already set a new timer; don't start a second loop.
+  if (peekTimer === null && document.visibilityState === "visible") {
+    peekTimer = setTimeout(peek, PEEK_MS);
+  }
 }
 
 export function startHandoffWatch() {

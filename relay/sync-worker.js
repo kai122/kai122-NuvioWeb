@@ -64,6 +64,7 @@ const TV_SAVE_MS = 10000;
 // A device's "now playing" record is shown for this long after its last
 // report (a player that's open reports at least every 30 s, even paused).
 export const NOW_STALE_MS = 180000;
+const NOW_SAVE_MS = 20000; // a routine report reaches storage at least this often
 const TAKE_HOLD_MS = 30000;
 
 const recent = new Map(); // ip -> { minute, count }
@@ -381,14 +382,13 @@ export function nowReport(room, report, now) {
   }
   const key = String(report.profile);
   const cur = r.now[key];
-  // The record is this player's, or one this device just took over (a take
-  // leaves the session open for the taker's new player to claim).
-  const mine =
-    !cur ||
-    (cur.device === report.device &&
-      (!cur.session || (cur.session || "") === (report.session || "")));
+  // Any player on the record's own device may update it (a new player
+  // after a reload, or the taker's player after a takeover). Only the player
+  // that wrote it, or any when a take left it open, may clear it.
+  const mine = !cur || cur.device === report.device;
   if (report.stopped) {
-    if (cur && mine) delete r.now[key];
+    const own = !cur?.session || cur.session === (report.session || "");
+    if (cur && mine && own) delete r.now[key];
     return { room: r };
   }
   if (!mine) {
@@ -406,9 +406,22 @@ export function nowReport(room, report, now) {
     position: report.position,
     duration: report.duration,
     playing: report.playing,
-    playback: report.playback
+    playback: report.playback,
+    // The hold runs 30 s from the takeover, not from the taker's first report.
+    ...(mine && cur?.takenAt ? { takenAt: cur.takenAt } : {})
   };
   return { room: r };
+}
+
+// True when two rooms differ only in the playing record's "at" (a routine
+// report of the same thing a little later).
+export function onlyTimeMoved(before, after, key) {
+  const a = before?.now?.[key];
+  const b = after?.now?.[key];
+  if (!a || !b) return false;
+  const strip = (room, rec) =>
+    JSON.stringify({ ...room, now: { ...room.now, [key]: { ...rec, at: 0, position: 0 } } });
+  return strip(before, a) === strip(after, b) && b.at - a.at < NOW_SAVE_MS;
 }
 
 // What another device on the profile is watching, without the stream link.
@@ -568,6 +581,7 @@ export class CastRoom {
       // in its next 10 s report.
       const handoff = next.handoffs[body.device];
       if (handoff) delete next.handoffs[body.device];
+      // The player checks the session, so a new player on the TV keeps going.
       // A TV asks every few seconds. Only write when items changed or the
       // stored "last seen" for this TV is getting old, to keep writes low.
       const before = this.saved.tvs[body.device];
@@ -585,7 +599,7 @@ export class CastRoom {
         {
           item: item ? { id: item.id, startAt: item.startAt, playback: item.playback } : null,
           ...(peek ? { now: peek } : {}),
-          ...(handoff ? { handedTo: handoff.to } : {})
+          ...(handoff ? { handedTo: handoff.to, handedSession: handoff.session || "" } : {})
         },
         200,
         ""
@@ -594,8 +608,15 @@ export class CastRoom {
 
     if (url.pathname === "/now" && isObject(body)) {
       const { room: next, handedTo } = nowReport(room, body, now);
-      // Reports set aside and stops that clear nothing change nothing.
-      if (JSON.stringify(next) !== JSON.stringify(castPrune(room, now))) {
+      const pruned = castPrune(this.saved, now);
+      // Reports set aside and stops that clear nothing change nothing, and a
+      // routine "still playing" only reaches storage every 20 s or so; the
+      // live record stays in memory either way.
+      if (JSON.stringify(next) === JSON.stringify(castPrune(room, now))) {
+        /* nothing new */
+      } else if (onlyTimeMoved(pruned, next, String(body.profile))) {
+        this.room = next;
+      } else {
         await this.save(next);
         await this.schedule(next);
       }

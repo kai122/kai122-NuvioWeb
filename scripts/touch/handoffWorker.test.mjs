@@ -9,6 +9,7 @@ import worker, {
   nowPeek,
   nowTake,
   CastRoom,
+  onlyTimeMoved,
   NOW_STALE_MS
 } from "../../relay/sync-worker.js";
 
@@ -148,6 +149,41 @@ test("a stop from an older player on the same device leaves the newer one's reco
   ).room;
   assert.equal(nowPeek(room, { profile: 1, device: ipad }, t0 + 2000).name, "TV");
   assert.equal(cleanNow(report({ session: "bad id!" })).now.session, "");
+});
+
+test("a new player on the same device replaces a record whose stop was lost", () => {
+  let room = nowReport(null, cleanNow(report({ session: "tvplay1" })).now, t0).room;
+  // The TV page reloaded; the new player opens paused somewhere else.
+  room = nowReport(
+    room,
+    cleanNow(report({ session: "tvplay2", playing: false, position: 30 })).now,
+    t0 + 5000
+  ).room;
+  const seen = nowPeek(room, { profile: 1, device: ipad }, t0 + 6000);
+  assert.equal(seen.playing, false);
+  assert.equal(seen.position, 30);
+});
+
+test("the 30 s hold after a takeover counts from the takeover", () => {
+  let room = nowReport(null, cleanNow(report({ session: "tvplay1" })).now, t0).room;
+  room = nowTake(room, { profile: 1, device: ipad, name: "iPad" }, t0 + 5000).room;
+  room = nowReport(
+    room,
+    cleanNow(report({ device: ipad, name: "iPad", session: "ipadplay1" })).now,
+    t0 + 7000
+  ).room;
+  room = nowReport(room, cleanNow(report({ session: "tvplay2" })).now, t0 + 20000).room;
+  assert.equal(nowPeek(room, { profile: 1, device: tv }, t0 + 21000).name, "iPad");
+});
+
+test("a routine report that only moves the time is kept in memory, not written each time", () => {
+  const a = nowReport(null, cleanNow(report()).now, t0).room;
+  const b = nowReport(a, cleanNow(report({ position: 605 })).now, t0 + 5000).room;
+  assert.equal(onlyTimeMoved(a, b, "1"), true);
+  const late = nowReport(a, cleanNow(report({ position: 625 })).now, t0 + 25000).room;
+  assert.equal(onlyTimeMoved(a, late, "1"), false);
+  const paused = nowReport(a, cleanNow(report({ playing: false })).now, t0 + 5000).room;
+  assert.equal(onlyTimeMoved(a, paused, "1"), false);
 });
 
 // --- The routes --------------------------------------------------------------------
@@ -290,11 +326,12 @@ test("the room's alarm clears a stale playback record, link and all", async () =
 test("the TV's Play on TV poll tells it at once that the iPad took over", async () => {
   const env = { CAST: castBinding() };
   fakeAuth();
-  await worker.fetch(req("/cast/now", report()), env);
+  await worker.fetch(req("/cast/now", report({ session: "tvplay1" })), env);
   await worker.fetch(req("/cast/take", { profile: 1, device: ipad, name: "iPad" }), env);
   let res = await worker.fetch(req("/cast/poll", { profile: 1, device: tv, name: "TV" }), env);
   const body = await res.json();
   assert.equal(body.handedTo, "iPad");
+  assert.equal(body.handedSession, "tvplay1"); // the TV's player checks it's the one
   assert.equal(body.now.name, "iPad");
   // Only once.
   res = await worker.fetch(req("/cast/poll", { profile: 1, device: tv, name: "TV" }), env);

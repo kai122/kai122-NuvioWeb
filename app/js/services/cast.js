@@ -99,7 +99,7 @@ async function poll() {
     fails = 0;
     // What the iPad or phone is playing, for the TV's Continue here banner.
     showHandoff(answer?.now || null);
-    if (answer?.handedTo) handedOver(answer.handedTo);
+    if (answer?.handedTo) handedOver(answer.handedTo, answer.handedSession);
     const playback = castPlayback(answer?.item);
     if (playback && account()) {
       toast("Playing from your iPad");
