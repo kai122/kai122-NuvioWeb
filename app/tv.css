@@ -3,9 +3,9 @@
    Only CSS that Chrome 100 supports (no :has(), no color-mix()). */
 
 html.tv {
-  /* Focus scrolls the page: keep the row title above a card and the
-     floating tab bar below it in sight. */
-  scroll-padding: 72px 0 110px;
+  /* Focus scrolls the page: keep the row title above a card in sight. The
+     tab bar is at the top and hides once the page scrolls (see below). */
+  scroll-padding: 72px 0 40px;
 }
 
 /* The pointer hides while the remote's keys are in use (tv.js adds tv-keys
@@ -199,8 +199,34 @@ html.tv .screen-downloads {
   --margin: 36px;
 }
 
+/* The tab bar sits at the top, over the hero, like a TV app's menu, so it
+   never covers a row. It steps away once the page scrolls (tv.js adds
+   tv-scrolled) and comes back at the top of the page or when it has focus. */
 html.tv .tabbar {
-  top: calc(var(--app-h, 100vh) - 28px - var(--safe-bottom, 0px));
+  top: 22px;
+  transform: translate(-50%, 0);
+  transition: opacity 120ms linear;
+}
+
+html.tv .tabbar.is-hidden {
+  transform: translate(-50%, -12px);
+}
+
+html.tv.tv-scrolled .tabbar:not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The tab pages start below the bar (Home's hero runs under it). */
+html.tv body[data-route="search"] main.view > *,
+html.tv body[data-route="library"] main.view > *,
+html.tv body[data-route="downloads"] main.view > *,
+html.tv body[data-route="profile"] main.view > * {
+  padding-top: 84px;
+}
+
+html.tv .screen {
+  padding-bottom: 48px;
 }
 
 /* --- Text big enough to read from the sofa ------------------------------------
@@ -447,4 +473,74 @@ html.tv .tv-rail-arrow:hover {
 
 html.tv.tv-keys .tv-rail-arrow {
   display: none;
+}
+
+/* --- Speed: what a TV's small graphics chip struggles with ------------------
+   Glass blur repaints everything behind it on every scroll frame, and
+   cross-fades and growing cards redraw large pictures. On the TV: solid
+   panels, no blur, no cross-fade, and focus that changes at once. */
+html.tv *,
+html.tv *::before,
+html.tv *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html.tv .tabbar {
+  background: rgba(30, 30, 32, 0.96);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+html.tv .tabbar-pill {
+  box-shadow: none;
+}
+
+html.tv .glass-panel,
+html.tv .download-chip,
+html.tv .player-next,
+html.tv .player-stuck.is-status {
+  background: rgba(28, 28, 30, 0.97);
+}
+
+html.tv .detail-topbar.is-solid {
+  background: rgba(17, 17, 17, 0.96);
+}
+
+html.tv .player-play,
+html.tv .cw-more,
+html.tv .player-level,
+html.tv .player-seek-badge {
+  background: rgba(20, 20, 22, 0.85);
+}
+
+html.tv .subs-panel,
+html.tv .player-panel {
+  background: rgba(14, 14, 16, 0.97);
+}
+
+/* The hero changes picture at once instead of fading over 0.7 s. */
+html.tv .hero-layer {
+  transition: none;
+}
+
+/* Shadows drawn by filter are redrawn with the picture under them. */
+html.tv .hero-logo,
+html.tv .poster-logo {
+  filter: none;
+}
+
+/* Focus: the card grows at once, no animation to wait for. */
+html.tv .poster-frame,
+html.tv .cw-card,
+html.tv .episode-card,
+html.tv .trailer-card,
+html.tv .cast-card,
+html.tv .season-poster-tile,
+html.tv .company-card,
+html.tv .tab-label {
+  transition: none;
+}
+
+html.tv .picker-card {
+  transition: opacity 300ms var(--ease, ease-out);
 }

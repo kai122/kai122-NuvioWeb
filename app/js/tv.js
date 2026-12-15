@@ -116,13 +116,20 @@ function focusables(scope) {
   prepare(scope);
   const out = [];
   const nodes = scope.querySelectorAll(FOCUSABLE);
+  // Only what's within two screens up or down: one key press never goes
+  // further, and skipping the rest keeps each press quick on a long page.
+  const view = viewRect();
+  const reach = Math.max(view.height, 1) * 2;
+  const top = view.top - reach;
+  const bottom = view.bottom + reach;
   for (let i = 0; i < nodes.length; i += 1) {
     const el = nodes[i];
     // Disabled, or out of the tab order (the hero's dots match "button").
     if (remoteSkips(el)) continue;
-    if (el.closest("[inert], [aria-hidden='true'], .is-closing")) continue;
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) continue;
+    if (rect.bottom < top || rect.top > bottom) continue;
+    if (el.closest("[inert], [aria-hidden='true'], .is-closing")) continue;
     const style = getComputedStyle(el);
     // Hidden, or faded out and not tappable (the hidden tab bar).
     if (style.visibility === "hidden" || style.pointerEvents === "none") continue;
@@ -499,6 +506,26 @@ function watchPointer() {
   );
 }
 
+// The tab bar sits at the top on the TV and steps out of the way once the
+// page scrolls (tv.css), so it never covers a row.
+function watchScroll() {
+  let queued = false;
+  const sync = () => {
+    queued = false;
+    root.classList.toggle("tv-scrolled", window.scrollY > 40);
+  };
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(sync);
+    },
+    { passive: true }
+  );
+  sync();
+}
+
 // Turns TV mode on when the setting (or Auto on a TV browser) says so.
 // Call once at launch, before the tab bar is made.
 export function initTvMode() {
@@ -513,6 +540,7 @@ export function initTvMode() {
   if (!wantsTv()) return;
   root.classList.add("tv");
   applyZoom();
+  watchScroll();
   window.addEventListener("resize", applyZoom);
   window.addEventListener("keydown", onKey, true);
   watchPointer();
