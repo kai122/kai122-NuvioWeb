@@ -10,6 +10,7 @@
 import {
   isFullscreen,
   isTvMode,
+  isVidaaApp,
   isTvUserAgent,
   keyAction,
   pickNext,
@@ -286,6 +287,8 @@ function goBack(active, typing) {
     return;
   }
   if (parseRoute().name !== "home") back();
+  // As its own app on the TV, Back on Home leaves Nuvio (Hisense asks apps to).
+  else if (isVidaaApp(navigator.userAgent)) window.close();
 }
 
 function onKey(event) {
@@ -530,6 +533,11 @@ export function initTvMode() {
     lastRouteSeq = ++seq;
     focusPage(null, null, lastRouteSeq);
   };
+  // As its own app on the TV, Nuvio is already full screen: no start screen.
+  if (isVidaaApp(navigator.userAgent)) {
+    focusFirst();
+    return;
+  }
   openStartScreen(focusFirst);
   const onFullscreenChange = () => {
     if (isFullscreen(document)) return;

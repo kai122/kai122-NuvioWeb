@@ -11,7 +11,8 @@ import {
   zoomFor,
   fullscreenMethod,
   isFullscreen,
-  describeKey
+  describeKey,
+  isVidaaApp
 } from "../../app/js/tvCore.js";
 
 const VIDAA =
@@ -284,4 +285,16 @@ test("describeKey names the key and its code", () => {
   assert.equal(describeKey({ key: "Unidentified", keyCode: 427 }), "427");
   assert.equal(describeKey({ keyCode: 13 }), "13");
   assert.equal(describeKey({}), "unknown");
+});
+
+test("isVidaaApp is true only in the VIDAA app runtime", () => {
+  assert.equal(isVidaaApp(VIDAA), true);
+  assert.equal(
+    isVidaaApp(
+      "Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36"
+    ),
+    false
+  );
+  assert.equal(isVidaaApp(IPAD), false);
+  assert.equal(isVidaaApp(""), false);
 });
