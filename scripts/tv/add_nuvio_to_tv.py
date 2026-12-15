@@ -21,7 +21,9 @@ safe: the TV keeps one Nuvio app.
 from __future__ import annotations
 
 import io
+import os
 import sys
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -33,6 +35,20 @@ sys.path.insert(0, str(HERE))
 SIDEE_COMMIT = "f7472ad12d14d8fbd6332905db659d24d19bce54"
 SIDEE_ZIP = f"https://codeload.github.com/Empi9245/Sidee/zip/{SIDEE_COMMIT}"
 SIDEE_DIR = HERE / f"Sidee-{SIDEE_COMMIT}"
+
+
+def use_local_folders() -> None:
+    """Keep Sidee's pairing and temporary files next to this script.
+
+    On an iPad (a-Shell) only the Documents folder can be written, so the
+    default ~/.sidee and the system temp folder can fail."""
+    state = HERE / ".sidee"
+    temp = HERE / ".sidee-tmp"
+    for folder in (state, temp):
+        folder.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("SIDEE_STATE_DIR", str(state))
+    os.environ["TMPDIR"] = str(temp)
+    tempfile.tempdir = str(temp)
 
 APP_ID = "nuviokai"
 NAME = "Nuvio"
@@ -55,6 +71,7 @@ def main() -> int:
     except ImportError:
         print('First run this, then run this file again:  pip install "paho-mqtt<3"')
         return 2
+    use_local_folders()
     if not (HERE / "core" / "client.py").is_file():
         fetch_sidee()
     from core import client
