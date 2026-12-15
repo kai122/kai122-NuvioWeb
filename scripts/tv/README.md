@@ -1,15 +1,35 @@
-# Nuvio as its own app on a Hisense VIDAA TV
+# Add Nuvio to the TV as its own app
 
-`add_nuvio_to_tv.py` puts Nuvio on the TV's home screen (end of My Apps). The
-app opens https://kai122.github.io/kai122-NuvioWeb/app/tv/ in the TV's app
-runtime: full screen, no browser, and the remote's arrows, OK and Back go to
-Nuvio. Site updates reach it by themselves.
+This puts Nuvio in **My Apps** on a Hisense VIDAA TV. It then opens full
+screen like any other TV app, and the remote's arrows, OK and Back all work.
+It's a one-time step, and Nuvio updates itself after that.
 
-It talks to the TV through Sidee (MIT): https://github.com/Empi9245/Sidee
+Hisense doesn't let a web link add apps, so something on the same Wi-Fi as
+the TV has to send the request once. An iPad works.
 
-1. On a computer on the same Wi-Fi as the TV, install Python 3 if it isn't there.
-2. Download Sidee's code (Code > Download ZIP on its GitHub page) and unzip it.
-3. Copy `add_nuvio_to_tv.py` into the unzipped Sidee folder (next to `sidee.py`).
-4. In a terminal in that folder: `pip install -r requirements.txt`, then
-   `python3 add_nuvio_to_tv.py` (Mac) or `py add_nuvio_to_tv.py` (Windows).
-5. Type the 4-digit code the TV shows. Nuvio then appears at the end of My Apps.
+## From an iPad (no computer)
+
+1. Install **a-Shell** (free) from the App Store and open it.
+2. Paste these three lines and press Return:
+
+   ```
+   pip install "paho-mqtt<3"
+   curl -L -o tv.py https://raw.githubusercontent.com/kai122/kai122-NuvioWeb/main/scripts/tv/add_nuvio_to_tv.py
+   python3 tv.py
+   ```
+
+3. If iPadOS asks to let a-Shell find devices on your network, tap **Allow**.
+4. If it asks for the TV's IP address, find it on the TV under
+   Settings > Network (Network Information) and type it in.
+5. Type the 4-digit code the TV shows. Nuvio appears at the end of My Apps.
+
+## From a Windows PC or Mac
+
+Install Python 3, download `add_nuvio_to_tv.py`, then run
+`pip install "paho-mqtt<3"` and `python3 add_nuvio_to_tv.py`
+(`py` instead of `python3` on Windows). The rest is the same.
+
+Running it again is safe: the TV keeps one Nuvio app.
+
+The script uses [Sidee](https://github.com/Empi9245/Sidee) (MIT), downloading
+a fixed version of it on the first run.

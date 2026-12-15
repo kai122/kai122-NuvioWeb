@@ -6,22 +6,33 @@ full screen, no browser, and the remote's arrows, OK and Back go to Nuvio.
 Updates to the site reach the TV app by themselves.
 
 This uses Sidee (MIT, https://github.com/Empi9245/Sidee) to talk to the TV
-the way Hisense's own phone remote app does. Run it from inside a copy of
-Sidee, on a computer on the same Wi-Fi as the TV:
+the way Hisense's own phone remote app does. If Sidee isn't next to this file,
+the script downloads a fixed version of it from GitHub on first run.
 
-    python3 add_nuvio_to_tv.py            (Mac)
-    py add_nuvio_to_tv.py                 (Windows)
+Run it on anything with Python on the same Wi-Fi as the TV, including an
+iPad with the free a-Shell app:
+
+    pip install "paho-mqtt<3"
+    python3 add_nuvio_to_tv.py
 
 The first run asks for the 4-digit code the TV shows. Running it again is
 safe: the TV keeps one Nuvio app.
 """
 from __future__ import annotations
 
+import io
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+
+# A fixed Sidee version, so a later change there can't change what runs here.
+SIDEE_COMMIT = "f7472ad12d14d8fbd6332905db659d24d19bce54"
+SIDEE_ZIP = f"https://codeload.github.com/Empi9245/Sidee/zip/{SIDEE_COMMIT}"
+SIDEE_DIR = HERE / f"Sidee-{SIDEE_COMMIT}"
 
 APP_ID = "nuviokai"
 NAME = "Nuvio"
@@ -29,13 +40,24 @@ URL = "https://kai122.github.io/kai122-NuvioWeb/app/tv/"
 ICON = "https://kai122.github.io/kai122-NuvioWeb/assets/pwa/icon-512.png"
 
 
+def fetch_sidee() -> None:
+    """Download Sidee next to this file once, and make it importable."""
+    if not (SIDEE_DIR / "core" / "client.py").is_file():
+        print("Downloading Sidee, the part that talks to the TV (once only)...")
+        with urllib.request.urlopen(SIDEE_ZIP, timeout=60) as response:
+            zipfile.ZipFile(io.BytesIO(response.read())).extractall(HERE)
+    sys.path.insert(0, str(SIDEE_DIR))
+
+
 def main() -> int:
     try:
-        from core import client
+        import paho.mqtt.client  # noqa: F401
     except ImportError:
-        print("Put this file in the Sidee folder (the one with sidee.py) and run it there.")
-        print("Sidee also needs: pip install -r requirements.txt")
+        print('First run this, then run this file again:  pip install "paho-mqtt<3"')
         return 2
+    if not (HERE / "core" / "client.py").is_file():
+        fetch_sidee()
+    from core import client
 
     session = None
     try:
@@ -46,7 +68,11 @@ def main() -> int:
 
     if session is None:
         print("Looking for your Hisense TV on this Wi-Fi...")
-        tvs = [t for t in client.discover() if t.is_vidaa] or client.discover()
+        try:
+            found = client.discover()
+        except OSError:  # some devices (like an iPad) can't search the Wi-Fi
+            found = []
+        tvs = [t for t in found if t.is_vidaa] or found
         if not tvs:
             host = input("No TV found. Type the TV's IP address "
                          "(Settings > Network on the TV): ").strip()
