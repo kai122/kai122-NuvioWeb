@@ -575,3 +575,14 @@ html.tv .shimmer {
 html.tv .detail-backdrop-img.is-poster-ghost {
   display: none;
 }
+
+/* Continue here: no tab bar at the bottom on the TV. */
+html.tv .handoff-bar {
+  top: calc(var(--app-h, 100vh) - 36px);
+}
+
+html.tv .handoff-main:focus,
+html.tv .handoff-close:focus {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}

@@ -17,6 +17,16 @@
 //   tv says whether a TV on the account and profile asked in the last 15 s.
 // - POST /cast/poll  { profile, device, name } -> { item: { id, startAt, playback } | null }
 //   a TV asks every few seconds and gets the newest item it hasn't taken.
+// - POST /cast/now  { profile, device, name, position, duration, playing, playback }
+//   or { profile, device, stopped: true } -> { ok: true, handedTo? }
+//   "Continue here": a device playing something says where it is (every few
+//   seconds while the player is open). handedTo, once, names the device
+//   that took over, so this one can pause.
+// - POST /cast/peek  { profile, device, name } -> { now: summary | null }
+//   what another device on the profile is watching, without the link.
+//   /cast/poll answers include the same "now" for the TV, when there is one.
+// - POST /cast/take  { profile, device, name } -> { item: { startAt, playback } | null }
+//   takes it over at the live position.
 // - GET /health -> "ok"
 //
 // Play on TV is kept in a Durable Object (CastRoom), one per account, because
@@ -42,13 +52,18 @@ const MAX_SKIP = 500;
 const MAX_SEEN = 500;
 const PER_MINUTE = 20;
 const TOKEN_CACHE_MS = 10 * 60 * 1000;
-const CAST_PER_MINUTE = 60;
+// The TV asks every 3 s and a playing device reports every 10 s, often from
+// the same home network (one IP), so this allows for a few devices at once.
+const CAST_PER_MINUTE = 120;
 const MAX_CAST_BODY = 20000;
 const CAST_TTL_MS = 120000;
 const MAX_CAST_ITEMS = 5;
 const MAX_TVS = 8;
 const TV_SEEN_MS = 15000;
 const TV_SAVE_MS = 10000;
+// A device's "now playing" record is shown for this long after its last
+// report (a player that's open reports at least every 30 s, even paused).
+export const NOW_STALE_MS = 180000;
 
 const recent = new Map(); // ip -> { minute, count }
 const recentCast = new Map(); // ip -> { minute, count }, for /cast/*
@@ -297,16 +312,118 @@ function roomOf(room) {
   return {
     v: 1,
     items: ok && Array.isArray(room.items) ? room.items.filter(isObject) : [],
-    tvs: ok && isObject(room.tvs) ? { ...room.tvs } : {}
+    tvs: ok && isObject(room.tvs) ? { ...room.tvs } : {},
+    now: ok && isObject(room.now) ? { ...room.now } : {},
+    handoffs: ok && isObject(room.handoffs) ? { ...room.handoffs } : {}
   };
 }
 
 const fresh = (it, now) => now - (Number(it.at) || 0) <= CAST_TTL_MS;
 
-// Drops items older than 120 s.
+const freshNow = (rec, now) => isObject(rec) && now - (Number(rec.at) || 0) <= NOW_STALE_MS;
+
+// Drops items older than 120 s, and "now playing" records and handoff
+// notes that have gone quiet for 3 minutes (they hold a stream link).
 export function castPrune(room, now) {
   const r = roomOf(room);
-  return { ...r, items: r.items.filter((it) => fresh(it, now)) };
+  const keep = (map) =>
+    Object.fromEntries(Object.entries(map).filter(([, rec]) => freshNow(rec, now)));
+  return {
+    ...r,
+    items: r.items.filter((it) => fresh(it, now)),
+    now: keep(r.now),
+    handoffs: keep(r.handoffs)
+  };
+}
+
+// --- Continue here ----------------------------------------------------------------
+
+// What a playing device reports. Only known fields are kept.
+export function cleanNow(body) {
+  if (!isObject(body)) return { error: "Send a JSON object." };
+  const who = checkWho(body);
+  if (who.error) return who;
+  if (body.stopped === true) return { now: { ...who, stopped: true } };
+  const playback = cleanPlayback(body.playback);
+  if (!playback) return { error: "Nothing to play." };
+  const position = Number(body.position);
+  if (!Number.isFinite(position) || position < 0 || position > 86400)
+    return { error: "Unknown position." };
+  const length = Number(body.duration);
+  const duration = Number.isFinite(length) && length > 0 ? Math.min(length, 86400) : 0;
+  return { now: { ...who, position, duration, playing: body.playing === true, playback } };
+}
+
+// Where the record's playback is now: it moves on while playing.
+function livePosition(rec, now) {
+  const moved = rec.playing ? (now - (Number(rec.at) || 0)) / 1000 : 0;
+  const at = Number(rec.position) + Math.max(0, moved);
+  return rec.duration > 0 ? Math.min(at, rec.duration) : at;
+}
+
+// A device's report. A device that was taken over hears so once (handedTo)
+// and its report is set aside. A paused device doesn't replace another one
+// that's playing, and a stop only clears the device's own record.
+export function nowReport(room, report, now) {
+  const r = castPrune(room, now);
+  const handoff = r.handoffs[report.device];
+  if (handoff) {
+    delete r.handoffs[report.device];
+    return { room: r, handedTo: handoff.to };
+  }
+  const key = String(report.profile);
+  const cur = r.now[key];
+  const mine = !cur || cur.device === report.device;
+  if (report.stopped) {
+    if (cur && mine) delete r.now[key];
+    return { room: r };
+  }
+  if (!mine && cur.playing && !report.playing) return { room: r };
+  r.now[key] = {
+    at: now,
+    device: report.device,
+    name: report.name,
+    position: report.position,
+    duration: report.duration,
+    playing: report.playing,
+    playback: report.playback
+  };
+  return { room: r };
+}
+
+// What another device on the profile is watching, without the stream link.
+export function nowPeek(room, { profile, device }, now) {
+  const rec = castPrune(room, now).now[String(profile)];
+  if (!rec || rec.device === device) return null;
+  const p = rec.playback || {};
+  const out = {
+    name: rec.name || "another device",
+    playing: !!rec.playing,
+    position: livePosition(rec, now),
+    duration: rec.duration || 0,
+    title: p.name || "",
+    type: p.type || "",
+    id: p.id || "",
+    videoId: p.videoId || ""
+  };
+  if (Number.isInteger(p.season)) out.season = p.season;
+  if (Number.isInteger(p.episode)) out.episode = p.episode;
+  if (p.poster) out.poster = p.poster;
+  return out;
+}
+
+// Takes over what another device is playing: the link and the live
+// position. The record moves to the taker, and the other device is told on
+// its next report.
+export function nowTake(room, { profile, device, name }, now) {
+  const r = castPrune(room, now);
+  const key = String(profile);
+  const rec = r.now[key];
+  if (!rec || rec.device === device) return { room: r, item: null };
+  const startAt = livePosition(rec, now);
+  r.handoffs[rec.device] = { at: now, to: name || "another device" };
+  r.now[key] = { ...rec, at: now, device, name, position: startAt, playing: true };
+  return { room: r, item: { startAt, playback: rec.playback } };
 }
 
 // Adds one item from the sender, keeping the newest 5 that haven't expired.
@@ -389,12 +506,17 @@ export class CastRoom {
   // replaces the old one). None once the room has no items.
   async schedule(room) {
     const storage = this.state.storage;
-    if (!room.items.length) {
+    const ends = [
+      ...room.items.map((it) => (Number(it.at) || 0) + CAST_TTL_MS),
+      ...[...Object.values(room.now), ...Object.values(room.handoffs)].map(
+        (rec) => (Number(rec.at) || 0) + NOW_STALE_MS
+      )
+    ];
+    if (!ends.length) {
       if (storage.deleteAlarm) await storage.deleteAlarm();
       return;
     }
-    const oldest = Math.min(...room.items.map((it) => Number(it.at) || 0));
-    if (storage.setAlarm) await storage.setAlarm(oldest + CAST_TTL_MS + 1000);
+    if (storage.setAlarm) await storage.setAlarm(Math.min(...ends) + 1000);
   }
 
   async fetch(request) {
@@ -413,22 +535,52 @@ export class CastRoom {
 
     if (url.pathname === "/poll" && isObject(body)) {
       const { room: next, item } = castPoll(room, body, now);
+      // The TV asks every 3 s, so it hears of a takeover sooner here than
+      // in its next 10 s report.
+      const handoff = next.handoffs[body.device];
+      if (handoff) delete next.handoffs[body.device];
       // A TV asks every few seconds. Only write when items changed or the
       // stored "last seen" for this TV is getting old, to keep writes low.
       const before = this.saved.tvs[body.device];
       const changed =
         item ||
+        handoff ||
         next.items.length !== this.saved.items.length ||
         !before ||
         before.profile !== body.profile ||
         now - (Number(before.at) || 0) > TV_SAVE_MS;
       if (changed) await this.save(next);
       else this.room = next;
+      const peek = nowPeek(next, body, now);
       return json(
-        { item: item ? { id: item.id, startAt: item.startAt, playback: item.playback } : null },
+        {
+          item: item ? { id: item.id, startAt: item.startAt, playback: item.playback } : null,
+          ...(peek ? { now: peek } : {}),
+          ...(handoff ? { handedTo: handoff.to } : {})
+        },
         200,
         ""
       );
+    }
+
+    if (url.pathname === "/now" && isObject(body)) {
+      const { room: next, handedTo } = nowReport(room, body, now);
+      await this.save(next);
+      await this.schedule(next);
+      return json(handedTo ? { ok: true, handedTo } : { ok: true }, 200, "");
+    }
+
+    if (url.pathname === "/peek" && isObject(body)) {
+      return json({ now: nowPeek(room, body, now) }, 200, "");
+    }
+
+    if (url.pathname === "/take" && isObject(body)) {
+      const { room: next, item } = nowTake(room, body, now);
+      if (item) {
+        await this.save(next);
+        await this.schedule(next);
+      }
+      return json({ item }, 200, "");
     }
 
     return json({ error: "Not found." }, 404, "");
@@ -439,10 +591,12 @@ export class CastRoom {
   async alarm() {
     const room = await this.load();
     const next = castPrune(room, Date.now());
-    if (next.items.length !== room.items.length) await this.save(next);
+    if (JSON.stringify(next) !== JSON.stringify(room)) await this.save(next);
     await this.schedule(next);
   }
 }
+
+const CAST_PATHS = ["/cast/send", "/cast/poll", "/cast/now", "/cast/peek", "/cast/take"];
 
 async function handleCast(request, env, origin, path) {
   if (!env.CAST) return json({ error: "Play on TV isn't connected." }, 500, origin);
@@ -465,7 +619,8 @@ async function handleCast(request, env, origin, path) {
     return json({ error: "Send a JSON object." }, 400, origin);
   }
   const send = path === "/cast/send";
-  const checked = send ? cleanCast(body) : cleanPoll(body);
+  const report = path === "/cast/now";
+  const checked = send ? cleanCast(body) : report ? cleanNow(body) : cleanPoll(body);
   if (checked.error) return json({ error: checked.error }, 400, origin);
 
   let user;
@@ -478,10 +633,10 @@ async function handleCast(request, env, origin, path) {
 
   try {
     const stub = env.CAST.get(env.CAST.idFromName(user));
-    const res = await stub.fetch(`https://cast/${send ? "send" : "poll"}`, {
+    const res = await stub.fetch(`https://cast/${path.slice("/cast/".length)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(send ? { item: checked.item } : checked.poll)
+      body: JSON.stringify(send ? { item: checked.item } : report ? checked.now : checked.poll)
     });
     if (!res.ok) throw new Error(`room ${res.status}`);
     return json(await res.json(), 200, origin);
@@ -501,7 +656,7 @@ export default {
     if (!origin) return json({ error: "Not allowed." }, 403, "");
     if (request.method === "OPTIONS")
       return new Response(null, { status: 204, headers: corsHeaders(origin) });
-    const isCast = url.pathname === "/cast/send" || url.pathname === "/cast/poll";
+    const isCast = CAST_PATHS.includes(url.pathname);
     if ((url.pathname !== "/sync" && !isCast) || request.method !== "POST")
       return json({ error: "Not found." }, 404, origin);
     if (isCast) return handleCast(request, env, origin, url.pathname);
