@@ -37,9 +37,10 @@ export function clearPrefs(prefixes) {
 }
 
 // Settings that belong to this device and stay out of backups: "tv." ones
-// (a backup made on the TV must not turn TV mode on on the iPad).
+// (a backup made on the TV must not turn TV mode on on the iPad) and
+// "device." ones (like the iPad's 1080p and the TV's 4K source order).
 function deviceOnly(key) {
-  return key.startsWith("tv.");
+  return key.startsWith("tv.") || key.startsWith("device.");
 }
 
 export function allPrefs() {

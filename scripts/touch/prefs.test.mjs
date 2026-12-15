@@ -46,3 +46,10 @@ test("importing a backup doesn't change this device's TV mode", () => {
   assert.equal(pref("tv.mode", "auto"), "auto");
   assert.equal(pref("amoled", false), true);
 });
+
+test("device. settings stay on their device and out of backups", () => {
+  setPref("device.streamRes", "2160");
+  assert.equal("device.streamRes" in allPrefs(), false);
+  importPrefs({ "device.preferSmall": false });
+  assert.equal(pref("device.preferSmall", true), true);
+});

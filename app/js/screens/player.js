@@ -13,7 +13,8 @@ import {
   playability,
   choiceFor,
   mkvToPlayerApp,
-  isActionStream
+  isActionStream,
+  orderSources
 } from "../streamlist.js";
 import { probeStream, describeCodec } from "../mkvprobe.js";
 import {
@@ -51,7 +52,7 @@ import {
 import { canDownloadUrl } from "../downloadsCore.js";
 import { canCast } from "../castCore.js";
 import { castAvailable, playOnTv } from "../services/cast.js";
-import { mkvByName, playMethod, tvOrder } from "../playbackCore.js";
+import { mkvByName, playMethod } from "../playbackCore.js";
 import { isTvMode, keyAction, pickNext } from "../tvCore.js";
 import {
   isLevelSwipe,
@@ -1889,8 +1890,9 @@ export function renderPlayer() {
           !triedUrls.has(safeHttpUrl(stream.url))
       );
     const isMkv = ({ stream }) => playability(stream) === "external";
-    // On the TV, Dolby Vision and AV1 sources come last (tvOrder).
-    if (isTvMode()) candidates = tvOrder(candidates);
+    // This device's order: its resolution, smaller well-seeded files first,
+    // and on the TV Dolby Vision and AV1 last (orderSources).
+    candidates = orderSources(candidates);
     const next =
       candidates.find((c) => !isMkv(c)) ||
       (mkvToPlayerApp() ? null : candidates.find(isMkv)) ||
