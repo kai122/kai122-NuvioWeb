@@ -23,6 +23,7 @@ import {
   relayed,
   DEFAULT_STREAM_RELAY
 } from "../remux.js";
+import { listMkvSubtitleTracks } from "../mkvsubs.js";
 import {
   findCue,
   languageName,
@@ -332,6 +333,10 @@ export function renderPlayer() {
   let cues = [];
   let activeSubtitle = null;
   let subtitleChosen = false; // picked (or turned off) once: leave it be
+  // Text subtitles built into a streamed MKV: [{ lang, name, forced }]. Only a
+  // download can show them (their lines are spread through the whole file).
+  let builtInSubs = [];
+  let nativeWatch = 0; // timer checking that a built-in track has any lines
   let nativeTrack = null;
   // Subtitle style lives in Settings > Media > Playback > Subtitles. The
   // in-player panel edits the same settings.
@@ -879,7 +884,7 @@ export function renderPlayer() {
 
   function switchSource(choice) {
     if (choice.url === playback.url) return;
-    const time = video.currentTime;
+    const time = resumePoint();
     const wasPaused = video.paused;
     const rate = video.playbackRate;
     // The new stream too, and no file name left from the old one, so an MKV
@@ -1048,10 +1053,12 @@ export function renderPlayer() {
       return;
     }
     writeJSON(SUB_LANG_KEY, { lang: entry.lang });
+    clearInterval(nativeWatch);
     if (entry.kind === "native") {
       nativeTrack = entry.track;
       nativeTrack.mode = "hidden";
       nativeTrack.oncuechange = renderSubtitle;
+      watchNativeTrack(entry);
     } else {
       const loaded = await loadAddonCues(entry);
       if (activeSubtitle !== entry) return; // another choice was made meanwhile
@@ -1084,6 +1091,37 @@ export function renderPlayer() {
     renderSubtitle();
     renderToolbar();
     if (activeSubtitle) subtitleLoop();
+  }
+
+  // A stream can list a subtitle track that never gets any lines (often an
+  // empty "CC" track in an HLS stream). If 30 seconds play without a single
+  // line loaded, switch to an add-on file in the same language, if there is
+  // one, so the subtitles you turned on actually show.
+  function watchNativeTrack(entry) {
+    let last = video.currentTime;
+    let played = 0;
+    nativeWatch = setInterval(() => {
+      const track = entry.track;
+      if (activeSubtitle !== entry || (track.cues && track.cues.length)) {
+        clearInterval(nativeWatch);
+        return;
+      }
+      const now = video.currentTime;
+      if (now > last && now - last < 10) played += now - last;
+      last = now;
+      if (played < 30) return;
+      clearInterval(nativeWatch);
+      // An unlabelled track ("und") gives no language to match: use the
+      // first add-on file in one of your subtitle languages instead.
+      const langs = entry.lang === "und" ? preferredLanguages() : [languageName(entry.lang)];
+      const addons = subtitleEntries().filter((e) => e.kind === "addon" && !e.forced);
+      const swap = langs
+        .map((lang) => addons.find((e) => languageName(e.lang) === lang))
+        .find(Boolean);
+      if (!swap) return;
+      toast(`The stream's ${entry.label} subtitles are empty, so I switched to ${swap.source}`);
+      selectSubtitle(swap);
+    }, 5000);
   }
 
   function subtitleEntries() {
@@ -1193,7 +1231,14 @@ export function renderPlayer() {
               entries.length
                 ? "Pick a language"
                 : "No subtitles found. Add a subtitles add-on such as OpenSubtitles v3."
+            ),
+        builtInSubs.length
+          ? h(
+              "div.subs-empty",
+              {},
+              `This file also has subtitles built in (${builtInLanguages()}). They show when you download it; while streaming, only your subtitle add-ons can be used.`
             )
+          : null
       );
     }
 
@@ -1307,6 +1352,56 @@ export function renderPlayer() {
       ),
       { side: "full" }
     );
+  }
+
+  function builtInLanguages() {
+    return [...new Set(builtInSubs.map((t) => languageName(t.lang)))].join(", ");
+  }
+
+  // Reads which text subtitles a streamed MKV has built in (a small read of
+  // the start of the file). If none of your subtitle add-ons has your
+  // language but the file does, says so once.
+  async function noteBuiltInSubtitles(url, seq) {
+    builtInSubs = [];
+    let size = 0;
+    const readAt = async (pos, length) => {
+      const end = pos + Math.min(length, 256 * 1024) - 1;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch(url, {
+          headers: { Range: `bytes=${pos}-${end}` },
+          signal: controller.signal
+        });
+        // A server that ignores Range would send the whole file: stop it.
+        if (response.status !== 206) {
+          controller.abort();
+          throw new Error("no range support");
+        }
+        const total = Number(/\/(\d+)$/.exec(response.headers.get("Content-Range") || "")?.[1]);
+        if (total > 0) size = total;
+        return new Uint8Array(await response.arrayBuffer());
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    try {
+      await readAt(0, 1); // learns the file's size
+      if (!size) return;
+      const list = await listMkvSubtitleTracks(readAt, size);
+      if (seq !== loadSeq) return;
+      builtInSubs = list;
+    } catch (_) {
+      return;
+    }
+    const wanted = preferredLanguages();
+    const builtInWanted = builtInSubs.find(
+      (t) => !t.forced && wanted.includes(languageName(t.lang))
+    );
+    if (!builtInWanted || activeSubtitle) return;
+    const lang = languageName(builtInWanted.lang);
+    if (subtitleEntries().some((e) => languageName(e.lang) === lang)) return;
+    toast(`${lang} subtitles are built into this file. They show when you download it.`);
   }
 
   async function loadSubtitles() {
@@ -1761,13 +1856,26 @@ export function renderPlayer() {
   // (up to three), before showing the error.
   const triedUrls = new Set([playback.url]);
   let fallbacks = 0;
+  // The episode's sources, asked for once and kept: each fallback used to
+  // ask every add-on again and wait for the slowest one. A slow start also
+  // asks early (see watchStart), so the next source is ready when needed.
+  let sourceGroups = null;
+  function sourceList() {
+    if (offline) return Promise.resolve([]);
+    if (!sourceGroups) {
+      const groups = [];
+      sourceGroups = fetchStreams(playback.type, playback.videoId, (g) => groups.push(g))
+        .catch(() => {})
+        .then(() => groups);
+    }
+    return sourceGroups;
+  }
   async function tryNextSource() {
     if (fallbacks >= 3) return false;
     fallbacks += 1;
     spinner.classList.add("is-on");
     setLoading("That source didn't play. Trying another…");
-    const groups = [];
-    await fetchStreams(playback.type, playback.videoId, (g) => groups.push(g)).catch(() => {});
+    const groups = [...(await sourceList())];
     const order = (g) => (g.addon.manifest?.name === playback.addonName ? 0 : 1);
     // Next untried source: MP4/HLS first (most likely to play), then other
     // MKVs (unless MKVs are set to open in a player app).
@@ -1860,6 +1968,7 @@ export function renderPlayer() {
     const url = playback.url;
     hintTimer = setTimeout(() => {
       if (closed || started() || url !== playback.url) return;
+      sourceList(); // have the other sources ready in case this one fails
       setLoading("Still connecting…");
       stuckActions("This stream is taking a while to start.");
     }, HINT_AFTER_MS);
@@ -1881,6 +1990,13 @@ export function renderPlayer() {
   let remuxTriedFor = "";
   let remuxNote = ""; // why the repackager couldn't be used, for Playback Info
   let loadSeq = 0; // bumps on every loadSource; an older load stops at its next check
+  // Where the current load was asked to start. A source that fails before
+  // it plays has currentTime 0, so a switch or retry would otherwise lose
+  // your place and start the episode from the beginning.
+  let intendedStart = 0;
+  function resumePoint() {
+    return started() && video.currentTime > 0 ? video.currentTime : intendedStart;
+  }
   // HLS in a browser that can't play it itself (the TV's): hls.js feeds the
   // video through Media Source. Never used on the iPad, which plays HLS.
   let hls = null;
@@ -1980,7 +2096,10 @@ export function renderPlayer() {
       // A stream with several qualities: hls.js starts from a 0.5 Mbps guess
       // and climbs, so the first minute looks soft. The TV is on home Wi-Fi
       // or a cable: start from 20 Mbps and drop only if it can't keep up.
-      ...(isTvMode() ? { abrEwmaDefaultEstimate: 20e6 } : {}),
+      // The TV browser has little memory for video: keep only the last 30
+      // seconds behind the playhead, so a long 4K episode doesn't fill it
+      // and stall halfway through.
+      ...(isTvMode() ? { abrEwmaDefaultEstimate: 20e6, backBufferLength: 30 } : {}),
       // The ES module build only uses a worker when given its file.
       workerPath: new URL("../../vendor/hls.worker.js", import.meta.url).href,
       startPosition: startAt > 0 ? startAt : -1
@@ -2084,6 +2203,7 @@ export function renderPlayer() {
   }
 
   async function loadSource(url, startAt = 0, { forceRemux = false } = {}) {
+    intendedStart = startAt;
     if (offline) return loadOffline(startAt, { forceRemux });
     // "Try again" or the repackager retry can start a load while another is
     // still opening the same link: only the newest one may go on.
@@ -2140,6 +2260,7 @@ export function renderPlayer() {
           handle.input.dispose?.();
           return;
         }
+        if (!playback.offlineId) noteBuiltInSubtitles(handle.url, seq);
         report("repackaged", {
           viaRelay: viaRelayUsed,
           video: handle.videoCodec,
@@ -2252,7 +2373,7 @@ export function renderPlayer() {
     ) {
       clearWatch();
       hideStuck();
-      loadSource(playback.url, Math.max(0, video.currentTime || 0), { forceRemux: true });
+      loadSource(playback.url, Math.max(0, resumePoint() || 0), { forceRemux: true });
       return;
     }
     failing = true;
@@ -2344,7 +2465,7 @@ export function renderPlayer() {
             type: "button",
             onclick: () => {
               statusBox.classList.add("is-hidden");
-              if (url === playback.url) loadSource(url);
+              if (url === playback.url) loadSource(url, resumePoint());
             }
           },
           "Try again"
@@ -2646,6 +2767,7 @@ export function renderPlayer() {
       clearTimeout(pauseTimer);
       clearTimeout(levelHideTimer);
       clearInterval(nextTimer);
+      clearInterval(nativeWatch);
       cancelAnimationFrame(subFrame);
       window.removeEventListener("nuvio:pref", onPrefChange);
       try {
