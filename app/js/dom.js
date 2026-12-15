@@ -136,6 +136,15 @@ export function safeImageUrl(value) {
   return safeHttpUrl(text);
 }
 
+// On the TV a poster is about 300 pixels wide: ask TMDB for the 342 size,
+// not 500 or the original, so each poster is smaller to fetch and to decode.
+const TV_POSTER = /(\/\/image\.tmdb\.org\/t\/p\/)(?:w500|original)\//;
+function tvSized(url, cls) {
+  if (!/(^| )poster-img( |$)/.test(cls || "")) return url;
+  if (!document.documentElement.classList.contains("tv")) return url;
+  return url.replace(TV_POSTER, "$1w342/");
+}
+
 export function img(src, cls = "", alt = "") {
   const el = document.createElement("img");
   if (cls) el.className = cls;
@@ -143,7 +152,7 @@ export function img(src, cls = "", alt = "") {
   el.decoding = "async";
   el.loading = "lazy";
   const safe = safeImageUrl(src);
-  if (safe) el.src = safe;
+  if (safe) el.src = tvSized(safe, cls);
   el.addEventListener("error", () => el.classList.add("is-broken"), { once: true });
   return el;
 }

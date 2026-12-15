@@ -141,12 +141,15 @@ html.tv .rating-hint {
    TV. --app-w and --app-h (viewport.js) are already divided by the zoom. */
 /* The layout is 1152 x 648 on a 16:9 TV (zoomFor): a 440 px floor, as 520 px
    would take 80% of the screen. */
+/* The hero takes a little over half the screen, so Continue Watching sits
+   right under it on the first screen, cards and all. */
 html.tv .hero {
-  height: max(440px, calc(var(--app-h, 100vh) * 0.74));
+  height: max(340px, calc(var(--app-h, 100vh) * 0.56));
 }
 
 html.tv .hero-logo {
   max-width: min(380px, calc(var(--app-w, 100vw) * 0.5));
+  max-height: 110px;
 }
 
 html.tv .detail-body {
@@ -543,4 +546,32 @@ html.tv .tab-label {
 
 html.tv .picker-card {
   transition: opacity 300ms var(--ease, ease-out);
+}
+
+/* Titles under posters wrap to two lines instead of being cut short, with
+   room for two lines on every card so the row stays even. */
+html.tv .poster-title {
+  display: -webkit-box;
+  min-height: 38px;
+  line-height: 19px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Movement the remote shouldn't wait for, missed above: the hero's dots,
+   collection tiles, loading placeholders and the detail page's blurred
+   poster (a full-screen blur, the heaviest thing a TV can draw). */
+html.tv .hero-dot,
+html.tv .collection-tile {
+  transition: none;
+}
+
+html.tv .shimmer {
+  animation: none;
+}
+
+html.tv .detail-backdrop-img.is-poster-ghost {
+  display: none;
 }
