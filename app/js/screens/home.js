@@ -141,6 +141,14 @@ function buildHero(items) {
     scrollSettle = setTimeout(() => (scrolling = false), 350);
   };
   window.addEventListener("scroll", onPageScroll, { passive: true });
+  // On the TV the remote moves focus without always scrolling: a key press
+  // also holds the carousel, so a backdrop swap never lands mid-move.
+  const onKey = () => {
+    scrolling = true;
+    clearTimeout(scrollSettle);
+    scrollSettle = setTimeout(() => (scrolling = false), 2500);
+  };
+  window.addEventListener("keydown", onKey, { passive: true });
 
   let onScreen = true;
   function restart() {
@@ -198,6 +206,7 @@ function buildHero(items) {
       visibility?.disconnect();
       document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("scroll", onPageScroll);
+      window.removeEventListener("keydown", onKey);
     }
   };
 }

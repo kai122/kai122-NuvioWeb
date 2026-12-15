@@ -3,6 +3,7 @@
 import { h, icon, springEasing, prefersReducedMotion, fill } from "./dom.js";
 import { navigate } from "./router.js";
 import { store } from "./store.js";
+import { isTvMode } from "./tvCore.js";
 
 const TABS = [
   { id: "home", label: "Home", icon: "home" },
@@ -85,7 +86,8 @@ function syncCompact() {
   // Shrinks past 60px and only grows back near the top, so it doesn't
   // resize back and forth while you scroll around that point.
   const was = bar.classList.contains("is-compact");
-  const compact = was ? window.scrollY > 16 : window.scrollY > 60;
+  // On the TV the bar keeps its labels and hides while scrolled (tv.js).
+  const compact = isTvMode() ? false : was ? window.scrollY > 16 : window.scrollY > 60;
   if (compact !== was) {
     bar.classList.toggle("is-compact", compact);
     requestAnimationFrame(() => movePill(true));
