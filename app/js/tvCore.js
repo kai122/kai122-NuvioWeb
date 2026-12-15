@@ -179,3 +179,10 @@ export function describeKey(event) {
   if (key && key !== "Unidentified") return code ? `${key} (${code})` : key;
   return code ? String(code) : "unknown";
 }
+
+// True when Nuvio runs as its own app on a Hisense VIDAA TV (a home-screen
+// app, not the TV's web browser): the app runtime's user agent carries
+// "VIDAA/<version>", while the browser reports itself as plain desktop Chrome.
+export function isVidaaApp(ua) {
+  return /VIDAA\/\d/.test(String(ua || ""));
+}
