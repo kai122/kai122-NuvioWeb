@@ -29,7 +29,7 @@ import { refreshEpisodeNews, newEpisodeList } from "./episodeNews.js";
 import { pullCompanion } from "./services/companionSync.js";
 import { startCastReceiver } from "./services/cast.js";
 import { watchViewport } from "./viewport.js";
-import { initTvMode } from "./tv.js";
+import { initTvMode, isTvMode } from "./tv.js";
 
 initTvMode();
 watchViewport();
@@ -252,11 +252,37 @@ function refreshFromAccount() {
     .then(() => {
       homeScreen?.destroy?.();
       homeScreen = null;
-      // Rebuild Home now only if it won't jump while someone is scrolling it.
-      if (parseRoute().name === "home" && window.scrollY < 80) show(parseRoute(), "forward");
+      // Rebuild Home now only if it won't jump while someone is scrolling it
+      // (or, on the TV, moving around it with the remote).
+      if (parseRoute().name === "home" && window.scrollY < 80 && !remoteBusy())
+        show(parseRoute(), "forward");
     })
     .catch(() => {});
 }
+
+// The TV app stays open for hours without being hidden, so it also syncs
+// on its own: when you come back to Home, and every minute while the remote
+// is left alone, if the last sync is over a minute old. Whatever the iPad
+// watched or saved then shows up on the TV within about a minute.
+const TV_SYNC_MS = 60 * 1000;
+let lastRemoteKey = 0;
+window.addEventListener("keydown", () => (lastRemoteKey = Date.now()), {
+  capture: true,
+  passive: true
+});
+function remoteBusy() {
+  return isTvMode() && Date.now() - lastRemoteKey < 5000;
+}
+function tvSyncIfStale() {
+  if (!isTvMode() || !launchTasksDone || !store.activeProfileId || !account()) return;
+  if (parseRoute().name !== "home" || document.visibilityState !== "visible") return;
+  if (Date.now() - (account()?.lastSync || 0) < TV_SYNC_MS) return;
+  refreshFromAccount();
+}
+window.addEventListener("hashchange", () => setTimeout(tvSyncIfStale, 800));
+setInterval(() => {
+  if (Date.now() - lastRemoteKey > 20000) tvSyncIfStale();
+}, TV_SYNC_MS);
 
 // Coming back to the app after a while (Home Screen apps stay open in the
 // background for days): sync again so it matches the other devices.
