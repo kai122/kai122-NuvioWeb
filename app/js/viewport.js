@@ -58,6 +58,11 @@ export function watchViewport() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") schedule();
   });
-  // Typing ends: the keyboard rule above no longer applies.
-  document.addEventListener("focusout", () => setTimeout(schedule, 50));
+  // Typing ends: the keyboard rule above no longer applies. Only when a text
+  // field loses focus: on the TV focus moves on every remote press.
+  document.addEventListener("focusout", (event) => {
+    const el = event.target;
+    if (el && (el.isContentEditable || /^(input|textarea|select)$/i.test(el.tagName || "")))
+      setTimeout(schedule, 50);
+  });
 }

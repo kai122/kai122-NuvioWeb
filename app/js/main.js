@@ -138,7 +138,9 @@ function show(route, direction) {
   // at once instead of letting the browser cancel it mid-way (which flickers).
   activeTransition?.skipTransition?.();
   activeTransition = null;
-  const animate = document.startViewTransition && !prefersReducedMotion() && route.name !== "play";
+  // Not on the TV: a full-screen transition costs a weak TV more than it shows.
+  const animate =
+    document.startViewTransition && !prefersReducedMotion() && !isTvMode() && route.name !== "play";
   if (!animate) return swap();
   const kind =
     route.name === "detail" || route.name === "streams" || direction === "back"

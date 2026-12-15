@@ -37,6 +37,7 @@ const NOT_TEXT = /^(button|checkbox|radio|range|submit|reset|color|file|image|hi
 let zoom = 1;
 let probe = null;
 let lastRect = null;
+let focusing = false; // focusEl is moving focus (it measures the new place itself)
 let seq = 0; // counts route changes and handled keys, to tell which came last
 let keySeq = 0;
 let lastRouteSeq = 0;
@@ -116,26 +117,72 @@ function focusables(scope) {
   prepare(scope);
   const out = [];
   const nodes = scope.querySelectorAll(FOCUSABLE);
-  // Only what's within two screens up or down: one key press never goes
-  // further, and skipping the rest keeps each press quick on a long page.
+  // Only what's within a screen and a bit up or down: one key press never
+  // goes further than the next row, and skipping the rest keeps each press
+  // quick on a long page.
   const view = viewRect();
-  const reach = Math.max(view.height, 1) * 2;
+  const reach = Math.max(view.height, 1) * 1.25;
   const top = view.top - reach;
   const bottom = view.bottom + reach;
+  // Measuring is what makes a press slow on a TV, so whole rows are checked
+  // first (a row off screen isn't even laid out, and measuring its cards
+  // would make the TV lay it out), and a row stops being measured once its
+  // cards are more than half a screen past the right edge.
+  const rowNear = new Map();
+  const tracksDone = new Set();
+  const farRight = view.right + Math.max(view.width, 1) / 2;
   for (let i = 0; i < nodes.length; i += 1) {
     const el = nodes[i];
     // Disabled, or out of the tab order (the hero's dots match "button").
     if (remoteSkips(el)) continue;
+    const row = el.closest(".row");
+    if (row) {
+      let near = rowNear.get(row);
+      if (near === undefined) {
+        const box = row.getBoundingClientRect();
+        near = !(box.bottom < top || box.top > bottom);
+        rowNear.set(row, near);
+      }
+      if (!near) continue;
+    }
+    const track = row ? el.closest(".row-track") : null;
+    if (track && tracksDone.has(track)) continue;
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) continue;
     if (rect.bottom < top || rect.top > bottom) continue;
+    if (track && rect.left > farRight) {
+      tracksDone.add(track);
+      continue;
+    }
     if (el.closest("[inert], [aria-hidden='true'], .is-closing")) continue;
-    const style = getComputedStyle(el);
-    // Hidden, or faded out and not tappable (the hidden tab bar).
-    if (style.visibility === "hidden" || style.pointerEvents === "none") continue;
+    // Cards in a row are never hidden this way; skipping the style read for
+    // them keeps a press cheap.
+    if (!track) {
+      const style = getComputedStyle(el);
+      // Hidden, or faded out and not tappable (the hidden tab bar).
+      if (style.visibility === "hidden" || style.pointerEvents === "none") continue;
+    }
     out.push({ el, rect });
   }
   return out;
+}
+
+// Left and Right inside a row of cards: the card next to this one, found
+// without measuring anything. Null at either end of the row, or outside one.
+function nextInRow(active, dir) {
+  const track = active && active.closest(".row-track");
+  if (!track || (dir !== "left" && dir !== "right")) return null;
+  let item = active;
+  while (item.parentElement && item.parentElement !== track) item = item.parentElement;
+  if (item.parentElement !== track) return null;
+  let sibling = dir === "right" ? item.nextElementSibling : item.previousElementSibling;
+  while (sibling) {
+    const target = sibling.matches(FOCUSABLE) ? sibling : sibling.querySelector(FOCUSABLE);
+    if (target && !remoteSkips(target) && !target.closest("[inert], [aria-hidden='true']"))
+      return target;
+    sibling = dir === "right" ? sibling.nextElementSibling : sibling.previousElementSibling;
+  }
+  return null;
 }
 
 // The window in the same units as getBoundingClientRect (which differ with
@@ -158,11 +205,13 @@ function currentScope() {
 
 function focusEl(el) {
   if (!el) return;
+  focusing = true;
   try {
     el.focus({ preventScroll: true });
   } catch (_) {
     el.focus();
   }
+  focusing = false;
   // Rails scroll sideways too.
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
   lastRect = el.getBoundingClientRect();
@@ -218,8 +267,32 @@ function overlapsAcross(from, r, dir) {
   return r.left < from.right && r.right > from.left;
 }
 
+// One move per frame: a held arrow (or a fast double press) never queues up
+// moves the TV hasn't drawn yet; the latest press runs on the next frame.
+let moveFrame = 0;
+let pendingDir = null;
+function queueMove(dir) {
+  if (moveFrame) {
+    pendingDir = dir;
+    return;
+  }
+  move(dir);
+  moveFrame = requestAnimationFrame(() => {
+    moveFrame = 0;
+    const next = pendingDir;
+    pendingDir = null;
+    if (next) queueMove(next);
+  });
+}
+
 function move(dir) {
   const scope = currentScope();
+  // Along a row: straight to the next card, nothing to measure.
+  const along = scope === document.body ? nextInRow(document.activeElement, dir) : null;
+  if (along) {
+    focusEl(along);
+    return;
+  }
   const items = focusables(scope);
   if (!items.length) return;
   const active = document.activeElement;
@@ -344,7 +417,7 @@ function onKey(event) {
   event.stopPropagation();
   if (repeat) return;
   keySeq = ++seq;
-  if (dir) move(dir);
+  if (dir) queueMove(dir);
   else if (action === "ok") press();
   else goBack(active, typing);
 }
@@ -548,7 +621,8 @@ export function initTvMode() {
   document.addEventListener(
     "focusin",
     (event) => {
-      if (event.target && event.target.getBoundingClientRect)
+      // focusEl measures after scrolling; only other focus changes here.
+      if (!focusing && event.target && event.target.getBoundingClientRect)
         lastRect = event.target.getBoundingClientRect();
     },
     true
