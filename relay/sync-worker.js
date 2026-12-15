@@ -64,6 +64,7 @@ const TV_SAVE_MS = 10000;
 // A device's "now playing" record is shown for this long after its last
 // report (a player that's open reports at least every 30 s, even paused).
 export const NOW_STALE_MS = 180000;
+const TAKE_HOLD_MS = 30000;
 
 const recent = new Map(); // ip -> { minute, count }
 const recentCast = new Map(); // ip -> { minute, count }, for /cast/*
@@ -343,7 +344,12 @@ export function cleanNow(body) {
   if (!isObject(body)) return { error: "Send a JSON object." };
   const who = checkWho(body);
   if (who.error) return who;
-  if (body.stopped === true) return { now: { ...who, stopped: true } };
+  // One id per open player, so a note or a stop meant for an old player on
+  // this device never reaches a new one.
+  const session = /^[A-Za-z0-9_-]{6,40}$/.test(String(body.session || ""))
+    ? String(body.session)
+    : "";
+  if (body.stopped === true) return { now: { ...who, session, stopped: true } };
   const playback = cleanPlayback(body.playback);
   if (!playback) return { error: "Nothing to play." };
   const position = Number(body.position);
@@ -351,7 +357,9 @@ export function cleanNow(body) {
     return { error: "Unknown position." };
   const length = Number(body.duration);
   const duration = Number.isFinite(length) && length > 0 ? Math.min(length, 86400) : 0;
-  return { now: { ...who, position, duration, playing: body.playing === true, playback } };
+  return {
+    now: { ...who, session, position, duration, playing: body.playing === true, playback }
+  };
 }
 
 // Where the record's playback is now: it moves on while playing.
@@ -367,21 +375,33 @@ function livePosition(rec, now) {
 export function nowReport(room, report, now) {
   const r = castPrune(room, now);
   const handoff = r.handoffs[report.device];
-  if (handoff) {
+  if (handoff && (handoff.session || "") === (report.session || "")) {
     delete r.handoffs[report.device];
     return { room: r, handedTo: handoff.to };
   }
   const key = String(report.profile);
   const cur = r.now[key];
-  const mine = !cur || cur.device === report.device;
+  // The record is this player's, or one this device just took over (a take
+  // leaves the session open for the taker's new player to claim).
+  const mine =
+    !cur ||
+    (cur.device === report.device &&
+      (!cur.session || (cur.session || "") === (report.session || "")));
   if (report.stopped) {
     if (cur && mine) delete r.now[key];
     return { room: r };
   }
-  if (!mine && cur.playing && !report.playing) return { room: r };
+  if (!mine) {
+    // A paused device doesn't replace one that's playing, and for 30 s
+    // after a takeover the taker keeps it (the old device may not have
+    // heard yet).
+    if (cur.playing && !report.playing) return { room: r };
+    if (now - (Number(cur.takenAt) || 0) < TAKE_HOLD_MS) return { room: r };
+  }
   r.now[key] = {
     at: now,
     device: report.device,
+    session: report.session || "",
     name: report.name,
     position: report.position,
     duration: report.duration,
@@ -421,8 +441,17 @@ export function nowTake(room, { profile, device, name }, now) {
   const rec = r.now[key];
   if (!rec || rec.device === device) return { room: r, item: null };
   const startAt = livePosition(rec, now);
-  r.handoffs[rec.device] = { at: now, to: name || "another device" };
-  r.now[key] = { ...rec, at: now, device, name, position: startAt, playing: true };
+  r.handoffs[rec.device] = { at: now, to: name || "another device", session: rec.session || "" };
+  r.now[key] = {
+    ...rec,
+    at: now,
+    takenAt: now,
+    device,
+    session: "",
+    name,
+    position: startAt,
+    playing: true
+  };
   return { room: r, item: { startAt, playback: rec.playback } };
 }
 
@@ -565,8 +594,11 @@ export class CastRoom {
 
     if (url.pathname === "/now" && isObject(body)) {
       const { room: next, handedTo } = nowReport(room, body, now);
-      await this.save(next);
-      await this.schedule(next);
+      // Reports set aside and stops that clear nothing change nothing.
+      if (JSON.stringify(next) !== JSON.stringify(castPrune(room, now))) {
+        await this.save(next);
+        await this.schedule(next);
+      }
       return json(handedTo ? { ok: true, handedTo } : { ok: true }, 200, "");
     }
 

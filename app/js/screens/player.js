@@ -1845,6 +1845,8 @@ export function renderPlayer() {
     checkSkip();
   });
   video.addEventListener("progress", syncTime);
+  // After a seek, say where at once, so a takeover starts at the new spot.
+  video.addEventListener("seeked", () => reportHandoff(true));
   video.addEventListener("play", () => {
     reportHandoff(false);
     syncPlayState();

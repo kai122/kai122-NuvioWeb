@@ -16,11 +16,11 @@ test("deviceLabel names the TV, iPad (also iPadOS's desktop agent), iPhone and p
   assert.equal(deviceLabel("Mozilla/5.0 (Linux; Android 14) Mobile", false, 5), "phone");
 });
 
-test("reportDue: every 10 s while playing, 30 s paused, and at once when play or pause changes", () => {
+test("reportDue: every 5 s while playing, 30 s paused, and at once when play or pause changes", () => {
   const last = { at: 1000, playing: true };
   assert.equal(reportDue(null, { playing: true }, 1000), true);
-  assert.equal(reportDue(last, { playing: true }, 9000), false);
-  assert.equal(reportDue(last, { playing: true }, 11000), true);
+  assert.equal(reportDue(last, { playing: true }, 5000), false);
+  assert.equal(reportDue(last, { playing: true }, 6000), true);
   assert.equal(reportDue(last, { playing: false }, 2000), true);
   const paused = { at: 1000, playing: false };
   assert.equal(reportDue(paused, { playing: false }, 20000), false);

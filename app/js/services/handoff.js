@@ -1,8 +1,8 @@
 // "Continue here": move what you're watching between the TV, iPad and phone.
 //
 // - The player reports where it is to the account's cast room on the
-//   "nuvio-sync" worker (relay/sync-worker.js): every 10 s playing, every
-//   30 s paused, and when it closes.
+//   "nuvio-sync" worker (relay/sync-worker.js): every 5 s playing, every
+//   30 s paused, on a seek, and when it closes.
 // - Other devices on the same account and profile see a banner, "Watching
 //   on your TV, Show · S1 E2 · 23:14", with Continue here. The TV learns of
 //   it from its Play on TV poll (cast.js), the iPad and phone ask every 10 s
@@ -14,7 +14,7 @@
 import { store } from "../store.js";
 import { toast } from "../sheet.js";
 import { h } from "../dom.js";
-import { parseRoute } from "../router.js";
+import { parseRoute, onRoute } from "../router.js";
 import { isTvMode } from "../tvCore.js";
 import {
   SYNC_BASE,
@@ -66,6 +66,7 @@ export function myName() {
 // One reporter per player. onHandedTo(name) runs when another device took
 // over, so the player can pause and close.
 export function createHandoffReporter(playback, { onHandedTo }) {
+  const session = Math.random().toString(36).slice(2, 14) + Date.now().toString(36);
   let last = null;
   let sent = false;
   let busy = false;
@@ -88,6 +89,7 @@ export function createHandoffReporter(playback, { onHandedTo }) {
     post("/cast/now", {
       profile: profile(),
       device: clientId(),
+      session,
       name: myName(),
       position: Math.max(0, Math.min(Number(position) || 0, 86400)),
       duration: Number(duration) > 0 ? Math.min(Number(duration), 86400) : 0,
@@ -115,7 +117,9 @@ export function createHandoffReporter(playback, { onHandedTo }) {
     done = true;
     window.removeEventListener(HANDED_EVENT, onHanded);
     if (!wasSent || profile() <= 0) return;
-    post("/cast/now", { profile: profile(), device: clientId(), stopped: true }).catch(() => {});
+    post("/cast/now", { profile: profile(), device: clientId(), session, stopped: true }).catch(
+      () => {}
+    );
   }
 
   return { report, stop };
@@ -163,37 +167,42 @@ async function takeOver() {
   }
 }
 
+let headEl = null;
+let detailEl = null;
+
+// Built once and then only its text changes, so the remote's focus and a
+// tap in progress stay on the button while the TV's poll updates it.
 function render(now) {
   const lines = handoffLines(now);
   if (!banner) {
-    banner = h("div.handoff-bar.is-hidden", { role: "status" });
+    headEl = h("span.handoff-head");
+    detailEl = h("span.handoff-detail");
+    banner = h(
+      "div.handoff-bar.is-hidden",
+      { role: "status" },
+      h(
+        "button.handoff-main",
+        { type: "button", onclick: () => takeOver() },
+        h("span.handoff-text", {}, headEl, detailEl),
+        h("span.handoff-go", {}, "Continue here")
+      ),
+      h(
+        "button.handoff-close",
+        {
+          type: "button",
+          "aria-label": "Hide",
+          onclick: () => {
+            dismissed = keyOf(current);
+            hideBanner();
+          }
+        },
+        "×"
+      )
+    );
     document.body.appendChild(banner);
   }
-  banner.replaceChildren(
-    h(
-      "button.handoff-main",
-      { type: "button", onclick: () => takeOver() },
-      h(
-        "span.handoff-text",
-        {},
-        h("span.handoff-head", {}, lines.head),
-        h("span.handoff-detail", {}, lines.detail)
-      ),
-      h("span.handoff-go", {}, "Continue here")
-    ),
-    h(
-      "button.handoff-close",
-      {
-        type: "button",
-        "aria-label": "Hide",
-        onclick: () => {
-          dismissed = keyOf(current);
-          hideBanner();
-        }
-      },
-      "×"
-    )
-  );
+  if (headEl.textContent !== lines.head) headEl.textContent = lines.head;
+  if (detailEl.textContent !== lines.detail) detailEl.textContent = lines.detail;
   banner.classList.remove("is-hidden");
 }
 
@@ -215,8 +224,9 @@ let peeking = false;
 
 async function peek() {
   peekTimer = null;
-  if (isTvMode() || !account() || document.visibilityState !== "visible") return;
-  if (!onPlayer() && profile() > 0) {
+  if (isTvMode() || document.visibilityState !== "visible") return; // resumes when shown
+  if (onPlayer()) hideBanner();
+  else if (account() && profile() > 0) {
     try {
       const answer = await post("/cast/peek", {
         profile: profile(),
@@ -244,7 +254,8 @@ document.addEventListener("visibilitychange", () => {
   peekTimer = null;
   if (document.visibilityState === "visible") peekTimer = setTimeout(peek, 300);
 });
-window.addEventListener("hashchange", () => {
+// The router moves with pushState, which fires no hashchange.
+onRoute(() => {
   if (onPlayer()) hideBanner();
   else if (current) showHandoff(current);
 });

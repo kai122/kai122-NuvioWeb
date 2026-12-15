@@ -80,11 +80,11 @@ export function deviceLabel(ua, tv, touchPoints) {
   return "computer";
 }
 
-const PLAYING_EVERY_MS = 10000;
+const PLAYING_EVERY_MS = 5000;
 const PAUSED_EVERY_MS = 30000;
 
 // Whether the player should report where it is: at once when play or pause
-// changes, else every 10 s playing and 30 s paused (which keeps a paused
+// changes, else every 5 s playing and 30 s paused (which keeps a paused
 // player showing on the other devices).
 export function reportDue(last, state, nowMs) {
   if (!last) return true;

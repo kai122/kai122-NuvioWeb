@@ -109,6 +109,47 @@ test("nothing to take: stale, your own, or another profile", () => {
   );
 });
 
+test("sessions: the note goes to the player that was handed over, and the taker claims the record", () => {
+  let room = nowReport(null, cleanNow(report({ session: "tvplay1" })).now, t0).room;
+  room = nowTake(room, { profile: 1, device: ipad, name: "iPad" }, t0 + 5000).room;
+
+  // The iPad's new player claims the record with its own session.
+  room = nowReport(
+    room,
+    cleanNow(report({ device: ipad, name: "iPad", session: "ipadplay1", position: 606 })).now,
+    t0 + 8000
+  ).room;
+  assert.equal(nowPeek(room, { profile: 1, device: tv }, t0 + 9000).name, "iPad");
+
+  // A fresh player on the TV isn't told to stop; only the one that was handed over is.
+  const fresh = nowReport(room, cleanNow(report({ session: "tvplay2" })).now, t0 + 10000);
+  assert.equal(fresh.handedTo, undefined);
+  const old = nowReport(room, cleanNow(report({ session: "tvplay1" })).now, t0 + 10000);
+  assert.equal(old.handedTo, "iPad");
+});
+
+test("a slow report from the old device can't take the record back right after a takeover", () => {
+  let room = nowReport(null, cleanNow(report({ session: "tvplay1" })).now, t0).room;
+  room = nowTake(room, { profile: 1, device: ipad, name: "iPad" }, t0 + 5000).room;
+  // Another TV player (not the handed-over one) reports playing within 30 s: ignored.
+  room = nowReport(room, cleanNow(report({ session: "tvplay2" })).now, t0 + 15000).room;
+  assert.equal(nowPeek(room, { profile: 1, device: tv }, t0 + 16000).name, "iPad");
+  // Later, playing on the TV again counts.
+  room = nowReport(room, cleanNow(report({ session: "tvplay2" })).now, t0 + 40000).room;
+  assert.equal(nowPeek(room, { profile: 1, device: ipad }, t0 + 41000).name, "TV");
+});
+
+test("a stop from an older player on the same device leaves the newer one's record", () => {
+  let room = nowReport(null, cleanNow(report({ session: "tvplay2" })).now, t0).room;
+  room = nowReport(
+    room,
+    cleanNow({ profile: 1, device: tv, session: "tvplay1", stopped: true }).now,
+    t0 + 1000
+  ).room;
+  assert.equal(nowPeek(room, { profile: 1, device: ipad }, t0 + 2000).name, "TV");
+  assert.equal(cleanNow(report({ session: "bad id!" })).now.session, "");
+});
+
 // --- The routes --------------------------------------------------------------------
 
 function memoryStorage() {
