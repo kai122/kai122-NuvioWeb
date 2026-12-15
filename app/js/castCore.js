@@ -65,3 +65,53 @@ export function castPlayback(item) {
   if (p.id) out.metaId = p.id;
   return out;
 }
+
+// --- Continue here ------------------------------------------------------------------
+
+// What this device calls itself to the others. iPadOS Safari says
+// "Macintosh", so a Mac with touch is an iPad.
+export function deviceLabel(ua, tv, touchPoints) {
+  const agent = String(ua || "");
+  if (tv) return "TV";
+  if (/iPhone/.test(agent)) return "iPhone";
+  if (/iPad/.test(agent) || (/Macintosh/.test(agent) && touchPoints > 1)) return "iPad";
+  if (/Android/.test(agent) && /Mobile/.test(agent)) return "phone";
+  if (/Android/.test(agent)) return "tablet";
+  return "computer";
+}
+
+const PLAYING_EVERY_MS = 5000;
+const PAUSED_EVERY_MS = 30000;
+
+// Whether the player should report where it is: at once when play or pause
+// changes, else every 5 s playing and 30 s paused (which keeps a paused
+// player showing on the other devices).
+export function reportDue(last, state, nowMs) {
+  if (!last) return true;
+  if (!!last.playing !== !!state.playing) return true;
+  return nowMs - last.at >= (state.playing ? PLAYING_EVERY_MS : PAUSED_EVERY_MS);
+}
+
+function clock(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const pad = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
+}
+
+// The banner's two lines for what another device is playing.
+export function handoffLines(now) {
+  const where = `your ${now.name || "other device"}`;
+  const head = `${now.playing ? "Watching" : "Paused"} on ${where}`;
+  const parts = [now.title || "Something"];
+  if (now.season != null && now.episode != null) parts.push(`S${now.season} E${now.episode}`);
+  parts.push(clock(now.position));
+  return { head, detail: parts.join(" · ") };
+}
+
+// Where to start when taking over: 3 s back, so no line of dialogue is lost
+// in the moment it takes to switch.
+export function resumeFrom(position) {
+  return Math.max(0, Math.round((Number(position) - 3) * 10) / 10);
+}

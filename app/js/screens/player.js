@@ -52,6 +52,7 @@ import {
 import { canDownloadUrl } from "../downloadsCore.js";
 import { canCast } from "../castCore.js";
 import { castAvailable, playOnTv } from "../services/cast.js";
+import { createHandoffReporter } from "../services/handoff.js";
 import { mkvByName, playMethod } from "../playbackCore.js";
 import { isTvMode, keyAction, pickNext } from "../tvCore.js";
 import {
@@ -1815,7 +1816,28 @@ export function renderPlayer() {
     year: meta?.year || meta?.releaseInfo || playback.year,
     genres: meta?.genres || meta?.genre || []
   }));
+  // Continue here: tell the other devices where this is, so one can take
+  // over. When one does, pause and close here.
+  const handoff = createHandoffReporter(playback, {
+    onHandedTo: (name) => {
+      if (closed) return;
+      video.pause();
+      save(true);
+      toast(`Continuing on your ${name}`);
+      back();
+    }
+  });
+  const reportHandoff = (force) => {
+    if (closed || isStatusClip() || video.readyState < 1 || !(video.currentTime > 0)) return;
+    handoff.report(
+      { position: video.currentTime, duration: video.duration, playing: !video.paused },
+      force
+    );
+  };
+  // A paused video sends no timeupdate: keep the record fresh anyway.
+  const handoffTimer = setInterval(() => reportHandoff(false), 15000);
   video.addEventListener("timeupdate", () => {
+    reportHandoff(false);
     watchTracker.tick(video.currentTime, !video.paused && !isStatusClip());
     syncTime();
     save(false);
@@ -1823,13 +1845,17 @@ export function renderPlayer() {
     checkSkip();
   });
   video.addEventListener("progress", syncTime);
+  // After a seek, say where at once, so a takeover starts at the new spot.
+  video.addEventListener("seeked", () => reportHandoff(true));
   video.addEventListener("play", () => {
+    reportHandoff(false);
     syncPlayState();
     subtitleLoop();
     schedulePauseOverlay();
     wake();
   });
   video.addEventListener("pause", () => {
+    reportHandoff(false);
     watchTracker.pause();
     syncPlayState();
     save(true);
@@ -2780,6 +2806,8 @@ export function renderPlayer() {
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("nuvio:tvkey", onTvKey);
       closed = true;
+      clearInterval(handoffTimer);
+      handoff.stop();
       clearWatch();
       stopRemux();
       stopHls();

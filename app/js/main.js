@@ -28,6 +28,7 @@ import { renderStats } from "./screens/stats.js";
 import { refreshEpisodeNews, newEpisodeList } from "./episodeNews.js";
 import { pullCompanion } from "./services/companionSync.js";
 import { startCastReceiver } from "./services/cast.js";
+import { startHandoffWatch } from "./services/handoff.js";
 import { watchViewport } from "./viewport.js";
 import { initTvMode, isTvMode } from "./tv.js";
 
@@ -99,6 +100,7 @@ function build(route) {
           // Settings) after launch starts Play on TV here. Does nothing if
           // it's already running.
           startCastReceiver();
+          startHandoffWatch();
         }
       });
     default:
@@ -312,6 +314,8 @@ function runLaunchTasks() {
   syncPushShows({ delay: 8000 });
   // On the TV: play what the iPad sends with Play on TV.
   startCastReceiver();
+  // On the iPad and phone: show what the TV is playing, to continue here.
+  startHandoffWatch();
 }
 
 // "New episode" count on the Library tab.

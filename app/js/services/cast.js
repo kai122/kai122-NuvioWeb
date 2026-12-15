@@ -14,6 +14,7 @@ import { isTvMode } from "../tvCore.js";
 import { castPayload, castPlayback, profileIndex, SYNC_BASE } from "../castCore.js";
 import { startPlayback } from "../screens/streams.js";
 import { account, accessToken, renewAccessToken, clientId } from "./nuvioAccount.js";
+import { showHandoff, handedOver } from "./handoff.js";
 
 const POLL_MS = 3000;
 const SLOW_POLL_MS = 30000;
@@ -96,6 +97,9 @@ async function poll() {
   try {
     const answer = await post("/cast/poll", { profile, device: clientId(), name: "TV" });
     fails = 0;
+    // What the iPad or phone is playing, for the TV's Continue here banner.
+    showHandoff(answer?.now || null);
+    if (answer?.handedTo) handedOver(answer.handedTo, answer.handedSession);
     const playback = castPlayback(answer?.item);
     if (playback && account()) {
       toast("Playing from your iPad");
