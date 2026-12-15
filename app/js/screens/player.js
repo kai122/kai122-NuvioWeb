@@ -52,6 +52,17 @@ import { canCast } from "../castCore.js";
 import { castAvailable, playOnTv } from "../services/cast.js";
 import { mkvByName, playMethod, tvOrder } from "../playbackCore.js";
 import { isTvMode, keyAction, pickNext } from "../tvCore.js";
+import {
+  isLevelSwipe,
+  levelSide,
+  inEdgeZone,
+  levelAfterSwipe,
+  dimOpacity,
+  levelPercent,
+  canRouteAudio,
+  MIN_BRIGHTNESS
+} from "../levelsCore.js";
+import { createVolume, suspendAudio } from "../levelsAudio.js";
 
 const SAVE_EVERY_MS = 5000;
 const HIDE_AFTER_MS = 3500;
@@ -69,6 +80,10 @@ const PAUSE_OVERLAY_MS = 5000;
 const NEXT_COUNTDOWN_S = 10;
 const HOLD_MS = 450;
 const HOLD_RATE = 2;
+// Brightness and volume set by swiping stay for the next video, until the
+// app is closed.
+let keptBrightness = 1;
+let keptVolume = 1;
 
 function readJSON(key, fallback) {
   try {
@@ -135,6 +150,20 @@ export function renderPlayer() {
   const loadingText = h("div.player-loading-text");
   const speedBadge = h("div.player-speed-badge", {}, `${HOLD_RATE}×`, icon("skipNext", 18));
   const seekBadge = h("div.player-seek-badge");
+  // Swipe brightness: a dark layer over the picture (a web app can't change
+  // the screen's own brightness). Swipe volume: see levelsAudio.js.
+  const dimLayer = h("div.player-dim");
+  const levelIcon = h("span.player-level-icon");
+  const levelFill = h("div.player-level-fill");
+  const levelText = h("div.player-level-text");
+  const levelBadge = h(
+    "div.player-level",
+    { "aria-hidden": "true" },
+    levelIcon,
+    h("div.player-level-bar", {}, levelFill),
+    levelText
+  );
+  const volume = createVolume(video, keptVolume);
   const ratingBadge = h("div.player-rating-badge");
   const pauseOverlay = h("div.player-pause-overlay");
   const nextCard = h("div.player-next");
@@ -271,11 +300,13 @@ export function renderPlayer() {
   root.append(
     video,
     subtitleText,
+    dimLayer,
     scrim,
     pauseOverlay,
     ratingBadge,
     speedBadge,
     seekBadge,
+    levelBadge,
     chrome,
     nextCard,
     segmentButton,
@@ -414,20 +445,57 @@ export function renderPlayer() {
     }
   }
 
+  // --- Swipe brightness and volume --------------------------------------------
+  function setBrightness(value) {
+    keptBrightness = Math.min(1, Math.max(MIN_BRIGHTNESS, value));
+    dimLayer.style.opacity = String(dimOpacity(keptBrightness));
+  }
+  setBrightness(keptBrightness);
+
+  let levelHideTimer = null;
+  function showLevel(kind, value) {
+    clearTimeout(levelHideTimer);
+    const isVolume = kind === "volume";
+    const canChange = !isVolume || volume.canChange();
+    levelBadge.classList.toggle("is-right", isVolume);
+    levelBadge.classList.toggle("is-note", !canChange);
+    fill(
+      levelIcon,
+      icon(isVolume ? (canChange && value <= 0 ? "volumeOff" : "volume") : "brightness", 22)
+    );
+    levelFill.style.transform = `scaleY(${canChange ? value : 1})`;
+    // iPadOS only lets the app change the sound of videos it reads itself
+    // (downloads and repackaged MKVs). Say so rather than doing nothing.
+    levelText.textContent = canChange ? levelPercent(value) : "Use the iPad's volume buttons";
+    levelBadge.classList.add("is-on");
+  }
+  function hideLevel(delay = 600) {
+    clearTimeout(levelHideTimer);
+    levelHideTimer = setTimeout(() => levelBadge.classList.remove("is-on"), delay);
+  }
+
   // --- Gestures: tap toggles controls; double-tap the sides skips 10 s;
-  // swipe sideways seeks; press and hold plays at 2x (each can be turned off).
+  // swipe sideways seeks; swipe up or down changes brightness (left half) or
+  // volume (right half); press and hold plays at 2x (each can be turned off).
   let lastTap = 0;
-  let gesture = null; // { x, y, startTime, mode: null|"seek"|"hold", holdTimer }
+  // { x, y, startTime, mode: null|"seek"|"hold"|"brightness"|"volume", holdTimer }
+  let gesture = null;
   let suppressClick = false;
   scrim.addEventListener("pointerdown", (event) => {
     if (locked) return;
     const holdAllowed = pref("pb.holdSpeed", true);
+    const box = root.getBoundingClientRect();
     gesture = {
       x: event.clientX,
       y: event.clientY,
       startTime: video.currentTime,
       mode: null,
-      holdTimer: null
+      holdTimer: null,
+      // Swipes from the top or bottom edge are the iPad's own (Control
+      // Centre, the Home Screen), so they never change a level.
+      levelAllowed: pref("pb.swipeLevels", true) && !inEdgeZone(event.clientY, box.top, box.height),
+      side: levelSide(event.clientX, box.left, box.width),
+      height: box.height
     };
     if (holdAllowed && !video.paused) {
       gesture.holdTimer = setTimeout(() => {
@@ -453,8 +521,32 @@ export function renderPlayer() {
     ) {
       gesture.mode = "seek";
       clearTimeout(gesture.holdTimer);
+    } else if (!gesture.mode && gesture.levelAllowed && isLevelSwipe(dx, dy)) {
+      gesture.mode = gesture.side;
+      gesture.startLevel = gesture.side === "volume" ? volume.level : keptBrightness;
+      // Measured from here, so the level doesn't jump by the start distance.
+      gesture.levelY = event.clientY;
+      clearTimeout(gesture.holdTimer);
     } else if (!gesture.mode && Math.hypot(dx, dy) > 12) {
       clearTimeout(gesture.holdTimer);
+    }
+    if (gesture.mode === "brightness" || gesture.mode === "volume") {
+      const isVolume = gesture.mode === "volume";
+      const value = levelAfterSwipe(
+        gesture.startLevel,
+        event.clientY - gesture.levelY,
+        gesture.height,
+        isVolume ? 0 : MIN_BRIGHTNESS
+      );
+      if (isVolume) {
+        if (volume.canChange()) {
+          volume.set(value);
+          keptVolume = volume.level;
+        }
+      } else {
+        setBrightness(value);
+      }
+      showLevel(gesture.mode, isVolume ? volume.level : keptBrightness);
     }
     if (gesture.mode === "seek") {
       // A full-width swipe covers 3 minutes, or the whole video if shorter.
@@ -477,12 +569,24 @@ export function renderPlayer() {
       seekBadge.classList.remove("is-on");
       suppressClick = true;
       wake();
+    } else if (gesture.mode === "brightness" || gesture.mode === "volume") {
+      // Set again on lifting the finger: iPadOS only lets the app's sound
+      // control start during a touch, so the first swipe takes effect here.
+      if (gesture.mode === "volume" && volume.canChange()) {
+        volume.prepare();
+        volume.set(volume.level);
+      }
+      hideLevel(volume.canChange() || gesture.mode !== "volume" ? 600 : 1800);
+      suppressClick = true;
     }
     gesture = null;
   };
   scrim.addEventListener("pointerup", endGesture);
   scrim.addEventListener("pointercancel", endGesture);
   scrim.addEventListener("click", (event) => {
+    // A tap lets the app's own sound control start, so a volume swipe
+    // afterwards changes the sound straight away (iPad only).
+    if (pref("pb.swipeLevels", true)) volume.prepare();
     if (suppressClick) {
       suppressClick = false;
       return;
@@ -1858,6 +1962,7 @@ export function renderPlayer() {
     if (!current()) return;
     if (!Hls.isSupported()) {
       // No Media Source after all: let the browser try the link itself.
+      if (freshPlayerFor(url, startAt)) return;
       video.src = url;
       video.play().catch(() => {});
       return;
@@ -2072,9 +2177,21 @@ export function renderPlayer() {
       }
       watchStart(); // the direct attempt below gets the normal watchdog
     }
+    if (freshPlayerFor(url, startAt)) return;
     video.src = url;
     preflight(url);
     video.play().catch(() => {});
+  }
+
+  // Once the sound goes through the app's volume control (a volume swipe on
+  // the iPad), a link from another site would play silent in this player.
+  // Open the link in a fresh player instead, at the same point.
+  function freshPlayerFor(url, startAt) {
+    if (!volume.routed() || canRouteAudio(url, location.origin)) return false;
+    const at = startAt > 0 ? startAt : video.currentTime || 0;
+    save(true);
+    startPlayback({ ...playback, url, startAt: at }, { replace: true });
+    return true;
   }
 
   // MKVs: read the file's header while it loads. If it holds formats Safari
@@ -2516,6 +2633,7 @@ export function renderPlayer() {
       settleProgress();
       clearTimeout(hideTimer);
       clearTimeout(pauseTimer);
+      clearTimeout(levelHideTimer);
       clearInterval(nextTimer);
       cancelAnimationFrame(subFrame);
       window.removeEventListener("nuvio:pref", onPrefChange);
@@ -2544,6 +2662,8 @@ export function renderPlayer() {
       video.pause();
       video.removeAttribute("src");
       video.load();
+      volume.destroy();
+      suspendAudio();
     }
   };
 }

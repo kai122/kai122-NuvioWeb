@@ -1413,6 +1413,13 @@ export const PAGES = {
         title: "Hold To Speed",
         sub: "Press and hold the video to play at 2× until you let go.",
         def: true
+      },
+      {
+        t: "toggle",
+        pref: "pb.swipeLevels",
+        title: "Swipe Brightness And Volume",
+        sub: "Swipe up or down on the left side for brightness, or on the right side for volume.",
+        def: true
       }
     ],
     custom: null
