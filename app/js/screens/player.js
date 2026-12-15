@@ -1606,7 +1606,25 @@ export function renderPlayer() {
 
   function hideSkip() {
     shownSegment = null;
+    // Gone from the screen: OK goes back to pausing and playing.
+    if (document.activeElement === segmentButton) segmentButton.blur();
     segmentButton.classList.remove("is-on");
+  }
+
+  // On the TV the skip button takes the remote's focus when it shows, so
+  // OK skips at once. Not while a panel, an error or another button the
+  // viewer moved to has the focus.
+  function focusSkipOnTv() {
+    if (!isTvMode() || panelHost.firstChild) return;
+    if (!errorBox.classList.contains("is-hidden")) return;
+    const el = document.activeElement;
+    const busy =
+      el &&
+      el !== document.body &&
+      el !== segmentButton &&
+      root.contains(el) &&
+      root.classList.contains("controls-visible");
+    if (!busy) segmentButton.focus({ preventScroll: true });
   }
 
   function checkSkip() {
@@ -1642,6 +1660,7 @@ export function renderPlayer() {
       skipSegment(seg);
     };
     segmentButton.classList.add("is-on");
+    focusSkipOnTv();
   }
 
   // Next Up after finishing an episode: the episode after the furthest one

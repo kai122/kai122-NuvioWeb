@@ -586,3 +586,10 @@ html.tv .handoff-close:focus {
   outline: 3px solid #fff;
   outline-offset: 2px;
 }
+
+/* Skip Intro takes the remote's focus when it shows, so OK skips. */
+html.tv .player-skip-segment:focus {
+  outline: 4px solid var(--accent, #fff);
+  outline-offset: 4px;
+  transform: scale(1.06);
+}
