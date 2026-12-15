@@ -933,6 +933,13 @@ export function renderPlayer() {
       ["Add-on", playback.addonName],
       ["Stream", playback.streamTitle],
       ["Resolution", video.videoWidth ? `${video.videoWidth} × ${video.videoHeight}` : "Unknown"],
+      // What the TV's browser draws the app at (a 4K file is shown at this).
+      [
+        "Screen",
+        isTvMode()
+          ? `${Math.round(window.innerWidth * (window.devicePixelRatio || 1))} × ${Math.round(window.innerHeight * (window.devicePixelRatio || 1))}`
+          : ""
+      ],
       ["Duration", formatTime(video.duration)],
       ["Buffered ahead", ahead],
       ["Speed", `${video.playbackRate}×`],
@@ -1970,6 +1977,10 @@ export function renderPlayer() {
     stopHls();
     const instance = new Hls({
       enableWorker: true,
+      // A stream with several qualities: hls.js starts from a 0.5 Mbps guess
+      // and climbs, so the first minute looks soft. The TV is on home Wi-Fi
+      // or a cable: start from 20 Mbps and drop only if it can't keep up.
+      ...(isTvMode() ? { abrEwmaDefaultEstimate: 20e6 } : {}),
       // The ES module build only uses a worker when given its file.
       workerPath: new URL("../../vendor/hls.worker.js", import.meta.url).href,
       startPosition: startAt > 0 ? startAt : -1

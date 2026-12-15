@@ -1,4 +1,4 @@
-import { h, icon, img, prefersReducedMotion, fill, safeImageUrl } from "../dom.js";
+import { h, icon, img, prefersReducedMotion, fill, safeImageUrl, tvImageUrl } from "../dom.js";
 import { listCatalogs, fetchCatalog, typeLabel } from "../addons.js";
 import { store } from "../store.js";
 import { navigate } from "../router.js";
@@ -69,7 +69,7 @@ function buildHero(items) {
   function show(i) {
     index = (i + items.length) % items.length;
     const item = items[index];
-    const bgUrl = safeImageUrl(item.background);
+    const bgUrl = tvImageUrl(safeImageUrl(item.background), "backdrop");
     // Decode the next backdrop off the main thread before fading to it, so
     // the swap never stalls scrolling.
     const shown = index;

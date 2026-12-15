@@ -136,13 +136,25 @@ export function safeImageUrl(value) {
   return safeHttpUrl(text);
 }
 
-// On the TV a poster is about 300 pixels wide: ask TMDB for the 342 size,
-// not 500 or the original, so each poster is smaller to fetch and to decode.
-const TV_POSTER = /(\/\/image\.tmdb\.org\/t\/p\/)(?:w500|original)\//;
+// Artwork sized for the TV. A poster there is about 300 pixels wide, so TMDB's
+// 342 size is enough and quicker to load. A backdrop fills the whole 1920
+// pixel screen, so TMDB's 780 size looks soft: ask for 1280. Elsewhere, and
+// for other image hosts, the address is unchanged.
+const TMDB_POSTER = /(\/\/image\.tmdb\.org\/t\/p\/)(?:w500|original)\//;
+const TMDB_BACKDROP = /(\/\/image\.tmdb\.org\/t\/p\/)(?:w300|w780)\//;
+export function tvImageUrl(url, kind) {
+  if (!url || !document.documentElement.classList.contains("tv")) return url;
+  if (kind === "poster") return url.replace(TMDB_POSTER, "$1w342/");
+  if (kind === "backdrop") return url.replace(TMDB_BACKDROP, "$1w1280/");
+  return url;
+}
+
 function tvSized(url, cls) {
-  if (!/(^| )poster-img( |$)/.test(cls || "")) return url;
-  if (!document.documentElement.classList.contains("tv")) return url;
-  return url.replace(TV_POSTER, "$1w342/");
+  const classes = ` ${cls || ""} `;
+  if (classes.includes(" poster-img ")) return tvImageUrl(url, "poster");
+  if (classes.includes(" detail-backdrop-img ") && !classes.includes(" is-poster-ghost "))
+    return tvImageUrl(url, "backdrop");
+  return url;
 }
 
 export function img(src, cls = "", alt = "") {
