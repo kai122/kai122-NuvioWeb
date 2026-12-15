@@ -803,6 +803,46 @@ export const PAGES = {
       },
       {
         t: "section",
+        title: "SOURCE ORDER"
+      },
+      {
+        t: "select",
+        pref: "device.streamRes",
+        title: "Preferred resolution",
+        sub: "Sources at this resolution come first, then lower ones, then higher. Set separately on each device.",
+        opts: [
+          {
+            v: "auto",
+            l: "Best for this device (1080p on iPad, 4K on TV)"
+          },
+          {
+            v: "2160",
+            l: "4K"
+          },
+          {
+            v: "1080",
+            l: "1080p"
+          },
+          {
+            v: "720",
+            l: "720p"
+          },
+          {
+            v: "addon",
+            l: "Add-on order"
+          }
+        ],
+        def: "auto"
+      },
+      {
+        t: "toggle",
+        pref: "device.preferSmall",
+        title: "Prefer smaller files",
+        sub: "Within a resolution, smaller files with plenty of seeders come first: they start faster and buffer less. Sources with almost no seeders and camera recordings go last.",
+        def: true
+      },
+      {
+        t: "section",
         title: "MKV FILES"
       },
       {

@@ -7,6 +7,20 @@ import { navigate } from "./router.js";
 import { toast } from "./sheet.js";
 import { isTvMode } from "./tvCore.js";
 import { tvOrder } from "./playbackCore.js";
+import { rankSources, targetResolution } from "./sourceRank.js";
+
+// Sources (items with a .stream) in the order this device should show and
+// try them: its resolution first (1080p on the iPad, 4K on the TV, unless
+// changed in Settings), smaller well-seeded files first within it, and on
+// the TV, Dolby Vision and AV1 last. Returns a new list.
+export function orderSources(list) {
+  const tv = isTvMode();
+  const ranked = rankSources(list, {
+    target: targetResolution(pref("device.streamRes", "auto"), tv),
+    preferSmall: pref("device.preferSmall", true)
+  });
+  return tv ? tvOrder(ranked) : [...ranked];
+}
 
 export function streamLines(stream) {
   const text = [stream.title, stream.description].filter(Boolean).join("\n");
@@ -66,7 +80,7 @@ export function mkvToPlayerApp() {
 
 // Picks the stream to auto-play from the add-on groups, or null.
 // mode: "first" | "regex"; bingeGroup: prefer the same source as last episode.
-// On a TV, sources without Dolby Vision or AV1 come first when there are any.
+// Sources go in this device's order first (orderSources).
 export function autoPick(groups, { mode, pattern = "", bingeGroup = "" }) {
   let playable = groups.flatMap((group) =>
     group.streams
@@ -79,7 +93,7 @@ export function autoPick(groups, { mode, pattern = "", bingeGroup = "" }) {
       .map((stream) => ({ stream, addon: group.addon }))
   );
   if (!playable.length) return null;
-  if (isTvMode()) playable = tvOrder(playable);
+  playable = orderSources(playable);
   if (bingeGroup) {
     const same = playable.find((p) => p.stream.behaviorHints?.bingeGroup === bingeGroup);
     if (same) return same;
@@ -266,18 +280,28 @@ export function createStreamList(
 
   function renderList() {
     const visible = groups.filter((group) => filter === "all" || group.addon.url === filter);
-    fill(
-      list,
-      // With "MKV files: Open in player app", MKVs go last; otherwise the
-      // add-on's own order (usually best quality first) is kept.
-      ...visible.flatMap((group) => {
-        const rank = (s) => (mkvToPlayerApp() && playability(s) === "external" ? 1 : 0);
-        return [...group.streams]
-          .map((stream, i) => ({ stream, i }))
-          .sort((a, b) => rank(a.stream) - rank(b.stream) || a.i - b.i)
-          .map(({ stream }) => row(stream, group.addon));
-      })
+    // With "MKV files: Open in player app", MKVs go last.
+    const rank = (s) => (mkvToPlayerApp() && playability(s) === "external" ? 1 : 0);
+    const byMkv = (items) =>
+      items
+        .map((item, i) => ({ item, i }))
+        .sort((a, b) => rank(a.item.stream) - rank(b.item.stream) || a.i - b.i)
+        .map(({ item }) => row(item.stream, item.addon));
+    // "Add-on order": each add-on's own list, as it sent it.
+    if (!targetResolution(pref("device.streamRes", "auto"), isTvMode())) {
+      fill(
+        list,
+        ...visible.flatMap((group) =>
+          byMkv(group.streams.map((stream) => ({ stream, addon: group.addon })))
+        )
+      );
+      return;
+    }
+    // Otherwise every add-on's sources in one list, best for this device first.
+    const items = visible.flatMap((group) =>
+      group.streams.map((stream) => ({ stream, addon: group.addon }))
     );
+    fill(list, ...byMkv(orderSources(items)));
   }
 
   async function load() {
