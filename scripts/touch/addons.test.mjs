@@ -97,3 +97,41 @@ test("asking again re-fetches only the manifests that failed", async () => {
   const manifests = asked.filter((url) => url.endsWith("/manifest.json"));
   assert.deepEqual(manifests, ["https://down.example/manifest.json"]);
 });
+
+const streamRequests = (id) => asked.filter((url) => url.includes(`/stream/movie/${id}`)).length;
+
+test("asking again for the same video soon reuses the answers; Refresh asks again", async () => {
+  useAddons(["one.example", "two.example"]);
+  answer = (url) => {
+    if (url.endsWith("/manifest.json")) return json(streamAddon(new URL(url).hostname));
+    return json({ streams: [{ url: `${new URL(url).origin}/v.mp4` }] });
+  };
+  asked = [];
+  const first = await streamsFor("movie", "tt200");
+  const again = await streamsFor("movie", "tt200");
+  assert.equal(streamRequests("tt200"), 2); // one per add-on
+  assert.equal(again.length, 2);
+  assert.deepEqual(
+    again.map((g) => g.streams[0].url).sort(),
+    first.map((g) => g.streams[0].url).sort()
+  );
+  await streamsFor("movie", "tt200", { refresh: true });
+  assert.equal(streamRequests("tt200"), 4);
+});
+
+test("an add-on that failed to answer is asked again next time", async () => {
+  useAddons(["flaky.example"]);
+  let up = false;
+  answer = (url) => {
+    if (url.endsWith("/manifest.json")) return json(streamAddon("flaky"));
+    return up ? json({ streams: [{ url: "https://flaky.example/v.mp4" }] }) : offline();
+  };
+  asked = [];
+  const first = await streamsFor("movie", "tt201");
+  assert.ok(first[0].error);
+  up = true;
+  const again = await streamsFor("movie", "tt201");
+  assert.equal(streamRequests("tt201"), 2);
+  assert.equal(again[0].streams.length, 1);
+  assert.equal(again[0].error, undefined);
+});

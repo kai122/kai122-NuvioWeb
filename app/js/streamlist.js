@@ -143,7 +143,7 @@ export function createStreamList(
   function renderChips() {
     const refresh = h(
       "button.chip-round",
-      { type: "button", "aria-label": "Refresh", onclick: () => load() },
+      { type: "button", "aria-label": "Refresh", onclick: () => load({ refresh: true }) },
       icon("refresh", 20)
     );
     const chip = (value, label, disabled = false) =>
@@ -304,20 +304,27 @@ export function createStreamList(
     fill(list, ...byMkv(orderSources(items)));
   }
 
-  async function load() {
+  // Refresh asks every add-on again; otherwise answers from the last few
+  // minutes are reused (see fetchStreams).
+  async function load({ refresh = false } = {}) {
     const gen = ++generation;
     groups = [];
     fill(list);
     fill(status, h("span.spinner"), "Finding streams…");
     renderChips();
-    const count = await fetchStreams(context.type, context.videoId, (result) => {
-      if (gen !== generation) return;
-      groups.push(result);
-      renderChips();
-      renderList();
-      if (result.streams.length) fill(status);
-      onUpdate?.(groups, false);
-    });
+    const count = await fetchStreams(
+      context.type,
+      context.videoId,
+      (result) => {
+        if (gen !== generation) return;
+        groups.push(result);
+        renderChips();
+        renderList();
+        if (result.streams.length) fill(status);
+        onUpdate?.(groups, false);
+      },
+      { refresh }
+    );
     if (gen !== generation) return;
     onUpdate?.(groups, true);
     if (!groups.some((group) => group.streams.length)) {

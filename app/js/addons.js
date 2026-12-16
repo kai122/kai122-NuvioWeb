@@ -209,37 +209,58 @@ export function preloadStreams(type, videoId) {
   preloaded.set(key, { at: Date.now(), done });
 }
 
-export async function fetchStreams(type, videoId, onResult) {
+// { refresh: true } (the Streams screen's Refresh button) asks every add-on
+// again instead of reusing answers from the last few minutes.
+export async function fetchStreams(type, videoId, onResult, { refresh = false } = {}) {
   const key = `${type}/${videoId}`;
   const hit = preloaded.get(key);
   preloaded.delete(key);
-  if (hit && Date.now() - hit.at < PRELOAD_TTL_MS) {
+  if (hit && !refresh && Date.now() - hit.at < PRELOAD_TTL_MS) {
     const { results, count } = await hit.done;
     if (results.some((r) => r.streams.length)) {
       results.forEach(onResult);
       return count;
     }
   }
-  return fetchStreamsLive(type, videoId, onResult);
+  return fetchStreamsLive(type, videoId, onResult, { refresh });
+}
+
+// Each add-on's answer for a video, kept for a few minutes, so opening the
+// player from the Streams screen, or the player's fallback to another source,
+// doesn't ask every add-on again and wait for the slowest one. Failed answers
+// aren't kept.
+const streamAnswers = new Map();
+const STREAM_ANSWER_TTL_MS = 3 * 60 * 1000;
+
+function keepStreamAnswer(key, streams) {
+  const now = Date.now();
+  for (const [k, kept] of streamAnswers) {
+    if (now - kept.at >= STREAM_ANSWER_TTL_MS) streamAnswers.delete(k);
+  }
+  streamAnswers.set(key, { at: now, streams });
+  while (streamAnswers.size > MAX_CACHED) streamAnswers.delete(streamAnswers.keys().next().value);
 }
 
 // Calls onResult({ addon, streams, error }) as each add-on answers.
-async function fetchStreamsLive(type, videoId, onResult) {
+async function fetchStreamsLive(type, videoId, onResult, { refresh = false } = {}) {
   const addons = (await loadAddons()).filter(
     (addon) => addon.manifest && supports(addon, "stream", type, videoId)
   );
   await Promise.all(
     addons.map(async (addon) => {
+      const url = `${addon.base}/stream/${type}/${encodeURIComponent(videoId)}.json`;
+      const kept = streamAnswers.get(url);
+      if (!refresh && kept && Date.now() - kept.at < STREAM_ANSWER_TTL_MS) {
+        onResult({ addon, streams: [...kept.streams] });
+        return;
+      }
       try {
-        const data = await getJSON(
-          `${addon.base}/stream/${type}/${encodeURIComponent(videoId)}.json`,
-          {
-            timeout: 25000,
-            cache: false
-          }
-        );
-        onResult({ addon, streams: data?.streams || [] });
+        const data = await getJSON(url, { timeout: 25000, cache: false });
+        const streams = data?.streams || [];
+        keepStreamAnswer(url, streams);
+        onResult({ addon, streams });
       } catch (error) {
+        streamAnswers.delete(url);
         onResult({ addon, streams: [], error });
       }
     })
