@@ -58,19 +58,29 @@ export async function fetchManifest(manifestUrl) {
 
 let allAddonsPromise = null;
 let allAddonsKey = "";
+let allAddonsRetry = false; // the last load had add-ons whose manifest didn't load
 // All installed add-ons in the user's order, each with { enabled }.
-// Reloaded when the list changes (e.g. switching to a profile with its own).
+// Reloaded when the list changes (e.g. switching to a profile with its own),
+// and asked again while any add-on failed to load (offline at launch, or too
+// slow): manifests that did load are still cached, so that costs little.
 export function loadAllAddons({ refresh = false } = {}) {
   const key = store.addonUrls().join("\n");
-  if (!allAddonsPromise || refresh || key !== allAddonsKey) {
+  if (!allAddonsPromise || refresh || key !== allAddonsKey || allAddonsRetry) {
     allAddonsKey = key;
-    allAddonsPromise = Promise.all(
+    allAddonsRetry = false;
+    const attempt = Promise.all(
       store
         .addonUrls()
         .map((url) =>
           fetchManifest(url).catch((error) => ({ url, base: baseOf(url), manifest: null, error }))
         )
     );
+    allAddonsPromise = attempt;
+    attempt.then((list) => {
+      if (allAddonsPromise === attempt && list.some((addon) => !addon.manifest)) {
+        allAddonsRetry = true;
+      }
+    });
   }
   const disabled = store.disabledAddons();
   return allAddonsPromise.then((list) =>
