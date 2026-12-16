@@ -242,20 +242,21 @@ export function toolToRefocus(name, names) {
   return names.includes(name) ? name : names[0];
 }
 
-// Fast seeking with the remote. A tap moves 10 s; pressing again quickly,
-// or holding the button, moves further each time.
-export function scrubStep(count) {
-  if (count >= 10) return 120;
-  if (count >= 6) return 60;
-  if (count >= 3) return 30;
+// Fast seeking with the remote. Each tap moves 10 s; holding the button
+// moves 10 s steps at first, then 30 s after a second, then 1 min.
+export function scrubStep(heldMs) {
+  if (heldMs >= 2500) return 60;
+  if (heldMs >= 1000) return 30;
   return 10;
 }
+// While held, at most one step this often (remotes repeat fast).
+export const SCRUB_REPEAT_MS = 150;
 
-// Where a scrub lands: inside the video, a second short of the end (so a
-// scrub never ends the episode by itself).
-export function scrubTarget(from, dir, count, duration) {
+// Where a scrub lands: inside the video, a couple of seconds short of the
+// end (so a scrub never ends the episode by itself).
+export function scrubTarget(from, dir, heldMs, duration) {
   if (!Number.isFinite(duration) || duration <= 0) return from;
-  const to = from + dir * scrubStep(count);
+  const to = from + dir * scrubStep(heldMs);
   return Math.max(0, Math.min(duration - 2, to));
 }
 

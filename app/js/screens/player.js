@@ -61,6 +61,7 @@ import {
   playerArrow,
   toolToRefocus,
   scrubTarget,
+  SCRUB_REPEAT_MS,
   nextPromptAt,
   TV_END_S
 } from "../tvCore.js";
@@ -811,20 +812,33 @@ export function renderPlayer() {
   progress.addEventListener("pointercancel", endScrub);
 
   // --- Scrubbing with the remote (TV) ------------------------------------------------
-  // Left and Right preview a spot on the bar instead of seeking at once. A
-  // tap moves 10 s; pressing again quickly or holding moves further each
-  // time (30 s, 1 min, 2 min). The video jumps there once the presses stop,
-  // or at once on OK; Back puts it back.
+  // Left and Right preview a spot on the bar instead of seeking at once.
+  // Each tap moves 10 s; holding moves on in 10 s, then 30 s, then 1 min
+  // steps. The video jumps there once the presses stop, or at once on OK;
+  // Back puts it back.
   const SCRUB_SETTLE_MS = 700;
   let remoteScrub = null;
-  function scrubBy(dir) {
+  function scrubBy(dir, held = false) {
     const d = video.duration;
     if (!Number.isFinite(d) || d <= 0) return;
+    const now = Date.now();
+    const holding = held && remoteScrub && remoteScrub.dir === dir;
+    if (holding && now - remoteScrub.stepAt < SCRUB_REPEAT_MS) {
+      clearTimeout(remoteScrub.timer);
+      remoteScrub.timer = setTimeout(commitScrub, SCRUB_SETTLE_MS);
+      return;
+    }
     const from = remoteScrub ? remoteScrub.target : video.currentTime;
-    const count = remoteScrub && remoteScrub.dir === dir ? remoteScrub.count + 1 : 1;
+    const since = holding ? remoteScrub.since : now;
     if (remoteScrub) clearTimeout(remoteScrub.timer);
-    const target = scrubTarget(from, dir, count, d);
-    remoteScrub = { dir, count, target, timer: setTimeout(commitScrub, SCRUB_SETTLE_MS) };
+    const target = scrubTarget(from, dir, now - since, d);
+    remoteScrub = {
+      dir,
+      since,
+      stepAt: now,
+      target,
+      timer: setTimeout(commitScrub, SCRUB_SETTLE_MS)
+    };
     scrubbing = true;
     progress.classList.add("is-scrubbing");
     scrubLabel.classList.remove("is-hidden");
@@ -1689,8 +1703,13 @@ export function renderPlayer() {
     preview: "Skip Preview"
   };
   // Credits and the preview after them lead to the next episode.
+  // On the TV a skip never starts the next episode (credits data can start
+  // early): it skips to the end of the segment, and the episode plays out.
   const leadsToNext = (seg) =>
-    (seg.kind === "credits" || seg.kind === "preview") && nextVideo && !nextDismissed;
+    !isTvMode() &&
+    (seg.kind === "credits" || seg.kind === "preview") &&
+    nextVideo &&
+    !nextDismissed;
 
   async function loadSkipSegments() {
     const forVideo = playback.videoId;
@@ -1775,7 +1794,9 @@ export function renderPlayer() {
       skipSegment(seg);
     };
     segmentButton.classList.add("is-on");
-    focusSkipOnTv();
+    // After Back put the Next Episode card away, Skip Credits shows but
+    // doesn't take OK from pause and play.
+    if (!(nextDismissed && (seg.kind === "credits" || seg.kind === "preview"))) focusSkipOnTv();
   }
 
   // Next Up after finishing an episode: the episode after the furthest one
@@ -1859,7 +1880,7 @@ export function renderPlayer() {
   // Seeking back before the card's time puts it away (it comes back at the
   // end); seeking while it shows starts the countdown again.
   function onSeekForNext() {
-    if (!nextShown || nextDismissed) return;
+    if (!isTvMode() || !nextShown || nextDismissed) return;
     if (video.currentTime < promptAt() - 1) {
       nextShown = false;
       clearInterval(nextTimer);
@@ -1870,6 +1891,22 @@ export function renderPlayer() {
     nextLeft = NEXT_COUNTDOWN_S;
     if (nextLabel && !isTvMode() && pref("pb.autoNext", true))
       nextLabel.textContent = `Next episode in ${nextLeft}`;
+  }
+
+  // On the TV the next episode waits for "ended". Some streams say they run
+  // a little longer than they do and stop just short: if the video stalls
+  // in its last 2 s for 3 s, count it as ended.
+  let endStall = null;
+  function endStallCheck() {
+    clearTimeout(endStall);
+    if (!isTvMode() || !nextVideo || nextDismissed || !pref("pb.autoNext", true)) return;
+    const d = video.duration;
+    if (!Number.isFinite(d) || d - video.currentTime > 2) return;
+    const at = video.currentTime;
+    endStall = setTimeout(() => {
+      if (closed || nextDismissed || Math.abs(video.currentTime - at) > 0.3) return;
+      playNext();
+    }, 3000);
   }
 
   function checkNext() {
@@ -1926,7 +1963,7 @@ export function renderPlayer() {
     if (auto && !tv) {
       clearInterval(nextTimer);
       nextTimer = setInterval(() => {
-        if (video.paused || scrubbing) return;
+        if (video.paused) return;
         nextLeft -= 1;
         label.textContent = `Next episode in ${nextLeft}`;
         if (nextLeft <= 0) playNext();
@@ -2054,6 +2091,7 @@ export function renderPlayer() {
   video.addEventListener("waiting", () => {
     setLoading("Buffering…");
     spinner.classList.add("is-on");
+    endStallCheck();
   });
   video.addEventListener("playing", () => {
     spinner.classList.remove("is-on");
@@ -2831,7 +2869,7 @@ export function renderPlayer() {
       return;
     }
     if (action === "rw" || action === "ff") {
-      scrubBy(action === "rw" ? -1 : 1);
+      scrubBy(action === "rw" ? -1 : 1, !!event.detail?.held);
       return;
     }
     // OK while moving along the bar: go there now.
@@ -2869,7 +2907,8 @@ export function renderPlayer() {
     const plan = playerArrow({
       action,
       focused: !!focused,
-      onSkip: focused === segmentButton,
+      // Left and Right still seek on Skip Intro and the Next Episode card.
+      onSkip: focused === segmentButton || nextCard.contains(focused),
       onBar: focused === progress,
       panelOpen: !!panelHost.firstChild,
       errorShown
@@ -2880,7 +2919,8 @@ export function renderPlayer() {
       // Down past the last row: back to watching; the controls fade as usual.
       else if (action === "down" && !panelHost.firstChild) focused.blur();
     } else if (plan === "enter") tvFocus(tvEntry());
-    else if (plan === "back" || plan === "forward") scrubBy(plan === "back" ? -1 : 1);
+    else if (plan === "back" || plan === "forward")
+      scrubBy(plan === "back" ? -1 : 1, !!event.detail?.held);
   };
   window.addEventListener("nuvio:tvkey", onTvKey);
 
@@ -3013,6 +3053,7 @@ export function renderPlayer() {
       window.removeEventListener("nuvio:tvkey", onTvKey);
       closed = true;
       if (remoteScrub) clearTimeout(remoteScrub.timer);
+      clearTimeout(endStall);
       clearInterval(handoffTimer);
       handoff.stop();
       clearWatch();

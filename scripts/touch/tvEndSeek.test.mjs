@@ -3,19 +3,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { scrubStep, scrubTarget, nextPromptAt, playerArrow } from "../../app/js/tvCore.js";
 
-test("scrubStep: taps move 10 s, holding speeds up", () => {
-  assert.equal(scrubStep(1), 10);
-  assert.equal(scrubStep(2), 10);
-  assert.equal(scrubStep(3), 30);
-  assert.equal(scrubStep(6), 60);
-  assert.equal(scrubStep(12), 120);
+test("scrubStep: taps move 10 s; holding speeds up to 30 s, then 1 min", () => {
+  assert.equal(scrubStep(0), 10);
+  assert.equal(scrubStep(900), 10);
+  assert.equal(scrubStep(1000), 30);
+  assert.equal(scrubStep(2500), 60);
+  assert.equal(scrubStep(60000), 60);
 });
 
 test("scrubTarget stays inside the video, short of the very end", () => {
-  assert.equal(scrubTarget(100, -1, 1, 2700), 90);
-  assert.equal(scrubTarget(5, -1, 1, 2700), 0);
-  assert.equal(scrubTarget(2695, 1, 3, 2700), 2698);
-  assert.equal(scrubTarget(100, 1, 1, NaN), 100);
+  assert.equal(scrubTarget(100, -1, 0, 2700), 90);
+  assert.equal(scrubTarget(5, -1, 0, 2700), 0);
+  assert.equal(scrubTarget(2695, 1, 1500, 2700), 2698);
+  assert.equal(scrubTarget(100, 1, 0, NaN), 100);
 });
 
 test("nextPromptAt on the TV: at real end credits, else the last 20 s", () => {

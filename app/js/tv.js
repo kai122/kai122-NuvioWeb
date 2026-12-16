@@ -407,7 +407,11 @@ function onKey(event) {
   ) {
     event.preventDefault();
     event.stopPropagation();
-    if (!repeat) window.dispatchEvent(new CustomEvent("nuvio:tvkey", { detail: { action } }));
+    // held: an arrow kept down (the player moves along the bar faster).
+    if (!repeat)
+      window.dispatchEvent(
+        new CustomEvent("nuvio:tvkey", { detail: { action, held: !!event.repeat } })
+      );
     return;
   }
 
