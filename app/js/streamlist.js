@@ -7,7 +7,7 @@ import { navigate } from "./router.js";
 import { toast } from "./sheet.js";
 import { isTvMode } from "./tvCore.js";
 import { tvOrder } from "./playbackCore.js";
-import { rankSources, targetResolution } from "./sourceRank.js";
+import { emptyStreamsMessage, rankSources, targetResolution } from "./sourceRank.js";
 
 // Sources (items with a .stream) in the order this device should show and
 // try them: its resolution first (1080p on the iPad, 4K on the TV, unless
@@ -331,7 +331,7 @@ export function createStreamList(
       fill(
         status,
         count
-          ? "No streams found for this title."
+          ? emptyStreamsMessage(groups)
           : h(
               "span",
               {},
