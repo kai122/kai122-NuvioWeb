@@ -70,6 +70,8 @@ export function tvOrder(list) {
 export function isFinished({ time, duration, threshold = Infinity, creditsStart = null }) {
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(time)) return false;
   if (time / duration >= 0.95) return true;
-  if (Number.isFinite(threshold) && time >= threshold) return true;
+  // The next-episode prompt counts only near the end: set to "10 minutes
+  // before the end", it would otherwise mark a short episode watched halfway.
+  if (Number.isFinite(threshold) && threshold >= 0.9 * duration && time >= threshold) return true;
   return creditsStart != null && Number.isFinite(creditsStart) && time >= creditsStart;
 }

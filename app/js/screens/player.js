@@ -408,7 +408,10 @@ export function renderPlayer() {
     );
     const buttons = items.filter(Boolean);
     fill(toolbar, ...buttons);
-    const again = toolToRefocus(had, buttons.map((b) => b.dataset.tool));
+    const again = toolToRefocus(
+      had,
+      buttons.map((b) => b.dataset.tool)
+    );
     if (again) toolbar.querySelector(`[data-tool="${again}"]`)?.focus({ preventScroll: true });
   }
 
@@ -2489,8 +2492,13 @@ export function renderPlayer() {
 
   function showError(reason) {
     spinner.classList.remove("is-on");
-    // A skip button left with the focus would keep OK from the error's buttons.
+    // A skip button, or the Next Episode card's Play, left with the focus
+    // would keep OK from the error's buttons.
     if (shownSegment) hideSkip();
+    const playNext = nextCard.querySelector(".player-next-play");
+    if (document.activeElement === segmentButton || document.activeElement === playNext) {
+      document.activeElement.blur();
+    }
     errorBox.classList.remove("is-hidden");
     if (offline) {
       fill(

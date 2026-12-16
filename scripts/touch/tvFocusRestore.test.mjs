@@ -5,7 +5,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { restoreTarget, playerArrow, toolToRefocus, pickNext } from "../../app/js/tvCore.js";
+import {
+  restoreTarget,
+  restoreReady,
+  playerArrow,
+  toolToRefocus,
+  pickNext
+} from "../../app/js/tvCore.js";
 
 const box = (left, top, width, height) => ({
   left,
@@ -36,6 +42,37 @@ test("restoreTarget picks the card nearest where you were when the page was rebu
   ];
   const gone = { name: "old cw2" };
   assert.equal(restoreTarget({ el: gone, rect: box(220, 402, 200, 120) }, items), cw2);
+});
+
+test("restoreTarget finds the same title again after a rebuild, even if it moved", () => {
+  const moved = { name: "show A, now second" };
+  const items = [
+    { el: { name: "show B" }, rect: box(0, 400, 200, 120), key: "#/detail/series/tt2" },
+    { el: moved, rect: box(220, 400, 200, 120), key: "#/detail/series/tt1" }
+  ];
+  const saved = { el: null, rect: box(0, 400, 200, 120), key: "#/detail/series/tt1" };
+  assert.equal(restoreTarget(saved, items), moved);
+});
+
+test("restoreTarget picks the nearest copy when a title shows in two rows", () => {
+  const inPicked = { name: "picked copy" };
+  const items = [
+    { el: { name: "continue copy" }, rect: box(0, 400, 200, 120), key: "#/detail/movie/tt9" },
+    { el: inPicked, rect: box(0, 700, 200, 120), key: "#/detail/movie/tt9" }
+  ];
+  const saved = { el: null, rect: box(10, 690, 200, 120), key: "#/detail/movie/tt9" };
+  assert.equal(restoreTarget(saved, items), inPicked);
+});
+
+test("restoreReady waits for the rows until the same title is back", () => {
+  const saved = { el: null, rect: box(0, 400, 200, 120), key: "#/detail/movie/tt9" };
+  assert.equal(restoreReady(saved, [{ el: {}, rect: box(0, 0, 1000, 300), key: null }]), false);
+  assert.equal(
+    restoreReady(saved, [{ el: {}, rect: box(0, 400, 200, 120), key: "#/detail/movie/tt9" }]),
+    true
+  );
+  assert.equal(restoreReady({ el: null, rect: box(0, 0, 1, 1) }, []), true);
+  assert.equal(restoreReady(null, []), true);
 });
 
 test("restoreTarget gives null with nothing saved, so the page starts at its first item", () => {

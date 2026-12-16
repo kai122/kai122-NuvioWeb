@@ -197,9 +197,12 @@ export function restoreTarget(saved, items) {
   if (saved.el && items.some((item) => item.el === saved.el)) return saved.el;
   if (!saved.rect) return null;
   const s = centre(saved.rect);
+  // The same title (its link) again, nearest first if it shows twice; else
+  // whatever is nearest the place you were.
+  const same = saved.key ? items.filter((item) => item.key === saved.key) : [];
   let best = null;
   let bestDistance = Infinity;
-  for (const item of items) {
+  for (const item of same.length ? same : items) {
     const c = centre(item.rect);
     const d = (c.x - s.x) ** 2 + (c.y - s.y) ** 2;
     if (d < bestDistance) {
@@ -208,6 +211,13 @@ export function restoreTarget(saved, items) {
     }
   }
   return best;
+}
+
+// Whether a rebuilt page has the rows back that `saved` was on: true once the
+// same title shows again, or when there's no title to look for.
+export function restoreReady(saved, items) {
+  if (!saved?.key) return true;
+  return (items || []).some((item) => item.key === saved.key || (saved.el && item.el === saved.el));
 }
 
 // What an arrow does in the player on the TV: "move" focus between the

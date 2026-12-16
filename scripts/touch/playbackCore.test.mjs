@@ -102,3 +102,11 @@ test("isFinished: 95% through, past the next-episode prompt, or into the end cre
   assert.equal(isFinished({ time: 22 * 60 + 1, duration: d, threshold: 22 * 60 }), true);
   assert.equal(isFinished({ time: 30, duration: 0, threshold: Infinity }), false);
 });
+
+test("isFinished: an early next-episode prompt doesn't mark a show watched halfway", async () => {
+  const { isFinished } = await import("../../app/js/playbackCore.js");
+  // A 22-minute episode with the prompt set to 10 minutes before the end.
+  const d = 22 * 60;
+  assert.equal(isFinished({ time: 12 * 60 + 5, duration: d, threshold: 12 * 60 }), false);
+  assert.equal(isFinished({ time: 0.95 * d, duration: d, threshold: 12 * 60 }), true);
+});
