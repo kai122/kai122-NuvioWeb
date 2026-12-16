@@ -15,6 +15,8 @@ import {
   keyAction,
   pickNext,
   remoteSkips,
+  restoreReady,
+  restoreTarget,
   zoomFor
 } from "./tvCore.js";
 import { pref, setPref } from "./prefs.js";
@@ -29,7 +31,9 @@ const root = document.documentElement;
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
 // Fixed bars over the page. The arrows reach them only when nothing on the
 // page itself lies that way, so Up and Down scroll the page first.
-const CHROME = ".tabbar, .page-back, .detail-topbar, .entity-topbar, .download-chip";
+// The Continue here bar too: as page content it would take Down from the
+// lowest row and cover the next one.
+const CHROME = ".tabbar, .page-back, .detail-topbar, .entity-topbar, .download-chip, .handoff-bar";
 // Back buttons: Back on the remote does their job, so a page never starts on one.
 const BACK_BUTTONS = ".page-back, .set-back";
 const NOT_TEXT = /^(button|checkbox|radio|range|submit|reset|color|file|image|hidden)$/i;
@@ -42,7 +46,10 @@ let seq = 0; // counts route changes and handled keys, to tell which came last
 let keySeq = 0;
 let lastRouteSeq = 0;
 let routeJustChanged = false;
-const savedFocus = new Map(); // page address -> the element focused there
+// page address -> { ref, rect }: a weak link to the element focused there (only
+// Home is kept when you leave it, so other pages' elements can be freed) and
+// its box, to find the nearest card when the page comes back rebuilt.
+const savedFocus = new Map();
 let shownHash = location.hash;
 
 // The CSS zoom of the page: 1 when TV mode is off.
@@ -426,6 +433,7 @@ function onKey(event) {
 
 function focusPage(name, preferred, routeSeq) {
   let tries = 0;
+  let titleWaits = 0;
   const startView = document.querySelector("main.view");
   const before = startView ? startView.firstElementChild : null;
   const attempt = () => {
@@ -440,9 +448,17 @@ function focusPage(name, preferred, routeSeq) {
       (document.body.dataset.route === name &&
         ((view && view.firstElementChild !== before) || tries >= 5));
     if (view && document.body.dataset.route && swapped) {
-      const items = focusables(view);
-      if (preferred && preferred.isConnected && items.some((item) => item.el === preferred)) {
-        focusEl(preferred);
+      const items = focusables(view).map((item) => ({ ...item, key: keyOf(item.el) }));
+      // A rebuilt page's rows come in over a moment: wait up to 2 s for the
+      // same title before settling for whatever is nearest.
+      if (!restoreReady(preferred, items) && titleWaits < 10) {
+        titleWaits += 1;
+        setTimeout(attempt, 200);
+        return;
+      }
+      const back = restoreTarget(preferred, items);
+      if (back) {
+        focusEl(back);
         return;
       }
       const first = firstOf(items);
@@ -463,7 +479,7 @@ function onRouteChange(route, direction) {
   const view = document.querySelector("main.view");
   if (active && view && view.contains(active)) {
     savedFocus.delete(shownHash);
-    savedFocus.set(shownHash, active);
+    savedFocus.set(shownHash, saveFocus(active));
     if (savedFocus.size > 30) savedFocus.delete(savedFocus.keys().next().value);
   }
   shownHash = location.hash;
@@ -471,8 +487,40 @@ function onRouteChange(route, direction) {
   lastRect = null;
   routeJustChanged = true;
   setTimeout(() => (routeJustChanged = false), 0);
-  focusPage(route.name, direction === "back" ? savedFocus.get(location.hash) : null, lastRouteSeq);
+  focusPage(
+    route.name,
+    direction === "back" ? savedPlace(savedFocus.get(location.hash)) : null,
+    lastRouteSeq
+  );
 }
+
+// What stays the same for a card when Home is rebuilt: its link.
+function keyOf(el) {
+  return (el && (el.getAttribute?.("href") || el.dataset?.id)) || null;
+}
+
+function saveFocus(el) {
+  const r = el.getBoundingClientRect();
+  const rect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  return { ref: typeof WeakRef === "function" ? new WeakRef(el) : null, rect, key: keyOf(el) };
+}
+
+function savedPlace(saved) {
+  if (!saved) return null;
+  const el = saved.ref ? saved.ref.deref() : null;
+  return { el: el && el.isConnected ? el : null, rect: saved.rect, key: saved.key };
+}
+
+// Home rebuilt in place by a sync (main.js says so just before): keep the
+// remote's place on the card nearest the one that had focus.
+window.addEventListener("nuvio:home-rebuild", () => {
+  if (!isTvMode()) return;
+  const active = document.activeElement;
+  const view = document.querySelector("main.view");
+  const saved = active && view && view.contains(active) ? saveFocus(active) : null;
+  lastRouteSeq = ++seq;
+  focusPage("home", saved ? { el: null, rect: saved.rect, key: saved.key } : null, lastRouteSeq);
+});
 
 // --- Sheets: focus moves in when one opens and back out when it closes -------
 
