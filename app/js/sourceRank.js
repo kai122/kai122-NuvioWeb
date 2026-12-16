@@ -108,3 +108,13 @@ export function rankSources(list, { target, preferSmall }) {
     })
     .map((x) => x.item);
 }
+
+// What the Streams screen says when no add-on sent a stream: groups are the
+// answers, { addon, streams, error }. When every add-on failed to answer,
+// it's most likely the connection, not the title.
+export function emptyStreamsMessage(groups) {
+  const failed = groups.length > 0 && groups.every((group) => group.error);
+  return failed
+    ? "Couldn't reach your stream add-ons. Check your connection and choose Refresh."
+    : "No streams found for this title.";
+}

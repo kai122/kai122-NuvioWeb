@@ -316,7 +316,8 @@ function roomOf(room) {
     items: ok && Array.isArray(room.items) ? room.items.filter(isObject) : [],
     tvs: ok && isObject(room.tvs) ? { ...room.tvs } : {},
     now: ok && isObject(room.now) ? { ...room.now } : {},
-    handoffs: ok && isObject(room.handoffs) ? { ...room.handoffs } : {}
+    handoffs: ok && isObject(room.handoffs) ? { ...room.handoffs } : {},
+    stops: ok && isObject(room.stops) ? { ...room.stops } : {}
   };
 }
 
@@ -324,8 +325,9 @@ const fresh = (it, now) => now - (Number(it.at) || 0) <= CAST_TTL_MS;
 
 const freshNow = (rec, now) => isObject(rec) && now - (Number(rec.at) || 0) <= NOW_STALE_MS;
 
-// Drops items older than 120 s, and "now playing" records and handoff
-// notes that have gone quiet for 3 minutes (they hold a stream link).
+// Drops items older than 120 s, and "now playing" records, handoff notes
+// and stopped-player notes that have gone quiet for 3 minutes (the records
+// hold a stream link).
 export function castPrune(room, now) {
   const r = roomOf(room);
   const keep = (map) =>
@@ -334,7 +336,8 @@ export function castPrune(room, now) {
     ...r,
     items: r.items.filter((it) => fresh(it, now)),
     now: keep(r.now),
-    handoffs: keep(r.handoffs)
+    handoffs: keep(r.handoffs),
+    stops: keep(r.stops)
   };
 }
 
@@ -389,8 +392,13 @@ export function nowReport(room, report, now) {
   if (report.stopped) {
     const own = !cur?.session || cur.session === (report.session || "");
     if (cur && mine && own) delete r.now[key];
+    // A report sent just before the stop can arrive after it; remember the
+    // stop so that report doesn't bring the record (and the banner) back.
+    if (report.session) r.stops[report.device] = { at: now, session: report.session };
     return { room: r };
   }
+  const stop = r.stops[report.device];
+  if (stop && report.session && stop.session === report.session) return { room: r };
   if (!mine) {
     // A paused device doesn't replace one that's playing, and for 30 s
     // after a takeover the taker keeps it (the old device may not have

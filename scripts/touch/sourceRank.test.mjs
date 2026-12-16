@@ -2,7 +2,12 @@
 // from the resolution, size and seeders that add-ons put in their titles.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rankSources, streamInfo, targetResolution } from "../../app/js/sourceRank.js";
+import {
+  emptyStreamsMessage,
+  rankSources,
+  streamInfo,
+  targetResolution
+} from "../../app/js/sourceRank.js";
 
 const s = (title, extra = {}) => ({
   stream: { name: "Add-on", title, url: "https://x/v", ...extra }
@@ -106,4 +111,15 @@ test("sizes without a resolution or size keep their place after the sized ones",
     "A 1080p",
     "C no info"
   ]);
+});
+
+test("emptyStreamsMessage: every add-on failing reads as a connection problem", () => {
+  const failed = { addon: {}, streams: [], error: new Error("Failed to fetch") };
+  const empty = { addon: {}, streams: [] };
+  assert.equal(
+    emptyStreamsMessage([failed, failed]),
+    "Couldn't reach your stream add-ons. Check your connection and choose Refresh."
+  );
+  assert.equal(emptyStreamsMessage([failed, empty]), "No streams found for this title.");
+  assert.equal(emptyStreamsMessage([empty]), "No streams found for this title.");
 });

@@ -124,6 +124,52 @@ export function findCue(cues, t) {
   return -1;
 }
 
+// For each list of cues: the cues in start order, and for each one the
+// latest end of it and every cue before it (built once per list).
+const cueIndex = new WeakMap();
+
+function indexOf(cues) {
+  let index = cueIndex.get(cues);
+  if (!index || index.length !== cues.length) {
+    const sorted = [...cues].sort((a, b) => a.start - b.start);
+    const maxEnd = [];
+    let latest = -Infinity;
+    for (const cue of sorted) {
+      latest = Math.max(latest, cue.end);
+      maxEnd.push(latest);
+    }
+    index = { length: cues.length, sorted, maxEnd };
+    cueIndex.set(cues, index);
+  }
+  return index;
+}
+
+// Every cue showing at time t, in start order (a cue ending at t is gone, so
+// back-to-back lines don't show together for a frame). Lines can overlap (an ASS
+// sign under the dialogue, two SRT speakers at once), so this doesn't stop
+// at the first match the way findCue does.
+export function activeCues(cues, t) {
+  if (!cues || !cues.length) return [];
+  const { sorted, maxEnd } = indexOf(cues);
+  // The last cue that has started by t.
+  let lo = 0;
+  let hi = sorted.length - 1;
+  let last = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid].start <= t) {
+      last = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  const out = [];
+  // Walk back while some earlier cue may still be showing.
+  for (let i = last; i >= 0 && maxEnd[i] > t; i -= 1) {
+    if (sorted[i].end > t) out.push(sorted[i]);
+  }
+  return out.reverse();
+}
+
 // "Strip SDH": drop [sound effects], (music), ♪ lines and SPEAKER: labels.
 export function stripSdh(text) {
   return String(text || "")

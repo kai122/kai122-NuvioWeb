@@ -7,7 +7,7 @@ import { navigate } from "./router.js";
 import { toast } from "./sheet.js";
 import { isTvMode } from "./tvCore.js";
 import { tvOrder } from "./playbackCore.js";
-import { rankSources, targetResolution } from "./sourceRank.js";
+import { emptyStreamsMessage, rankSources, targetResolution } from "./sourceRank.js";
 
 // Sources (items with a .stream) in the order this device should show and
 // try them: its resolution first (1080p on the iPad, 4K on the TV, unless
@@ -143,7 +143,7 @@ export function createStreamList(
   function renderChips() {
     const refresh = h(
       "button.chip-round",
-      { type: "button", "aria-label": "Refresh", onclick: () => load() },
+      { type: "button", "aria-label": "Refresh", onclick: () => load({ refresh: true }) },
       icon("refresh", 20)
     );
     const chip = (value, label, disabled = false) =>
@@ -304,27 +304,34 @@ export function createStreamList(
     fill(list, ...byMkv(orderSources(items)));
   }
 
-  async function load() {
+  // Refresh asks every add-on again; otherwise answers from the last few
+  // minutes are reused (see fetchStreams).
+  async function load({ refresh = false } = {}) {
     const gen = ++generation;
     groups = [];
     fill(list);
     fill(status, h("span.spinner"), "Finding streams…");
     renderChips();
-    const count = await fetchStreams(context.type, context.videoId, (result) => {
-      if (gen !== generation) return;
-      groups.push(result);
-      renderChips();
-      renderList();
-      if (result.streams.length) fill(status);
-      onUpdate?.(groups, false);
-    });
+    const count = await fetchStreams(
+      context.type,
+      context.videoId,
+      (result) => {
+        if (gen !== generation) return;
+        groups.push(result);
+        renderChips();
+        renderList();
+        if (result.streams.length) fill(status);
+        onUpdate?.(groups, false);
+      },
+      { refresh }
+    );
     if (gen !== generation) return;
     onUpdate?.(groups, true);
     if (!groups.some((group) => group.streams.length)) {
       fill(
         status,
         count
-          ? "No streams found for this title."
+          ? emptyStreamsMessage(groups)
           : h(
               "span",
               {},

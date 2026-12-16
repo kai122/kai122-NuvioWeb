@@ -26,7 +26,7 @@ import {
 } from "../remux.js";
 import { listMkvSubtitleTracks } from "../mkvsubs.js";
 import {
-  findCue,
+  activeCues,
   languageName,
   stripSdh,
   parseAnySubtitles,
@@ -985,6 +985,9 @@ export function renderPlayer() {
   // Subtitles follow the picture frame by frame (timeupdate only fires about
   // four times a second, which made lines appear late).
   let subFrame = 0;
+  // "Strip SDH", read once and kept up to date by onPrefChange (not read
+  // from storage every frame).
+  let stripSdhOn = pref("subs.stripSdh", false);
   function subtitleLoop() {
     cancelAnimationFrame(subFrame);
     const tick = () => {
@@ -997,12 +1000,14 @@ export function renderPlayer() {
   function renderSubtitle() {
     let text = "";
     if (activeSubtitle?.kind === "addon") {
-      const index = findCue(cues, video.currentTime - subDelay);
-      text = index >= 0 ? cues[index].text : "";
+      // Overlapping lines (a sign over the dialogue) show together.
+      text = activeCues(cues, video.currentTime - subDelay)
+        .map((cue) => cue.text)
+        .join("\n");
     } else if (activeSubtitle?.kind === "native" && nativeTrack?.activeCues?.length) {
       text = [...nativeTrack.activeCues].map((cue) => cue.text.replace(/<[^>]+>/g, "")).join("\n");
     }
-    if (text && pref("subs.stripSdh", false)) text = stripSdh(text);
+    if (text && stripSdhOn) text = stripSdh(text);
     if (subtitleText.textContent !== text) subtitleText.textContent = text;
     subtitleText.classList.toggle("is-empty", !text);
   }
@@ -2781,8 +2786,10 @@ export function renderPlayer() {
 
   applySubtitleStyle();
   const onPrefChange = (event) => {
-    if (String(event.detail?.key || "").startsWith("subs.") || event.detail?.key === "*")
+    if (String(event.detail?.key || "").startsWith("subs.") || event.detail?.key === "*") {
+      stripSdhOn = pref("subs.stripSdh", false);
       applySubtitleStyle();
+    }
   };
   window.addEventListener("nuvio:pref", onPrefChange);
   renderToolbar();

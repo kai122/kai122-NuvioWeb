@@ -47,3 +47,96 @@ test("resumeFrom goes back 3 seconds so a line isn't missed", () => {
   assert.equal(resumeFrom(605.4), 602.4);
   assert.equal(resumeFrom(1), 0);
 });
+
+// --- The playing device's reporter (app/js/services/handoff.js) ----------------------
+// Run with small stand-ins for the browser, signed in, on Nuvio profile 1.
+
+function fakeStorage() {
+  const store = {};
+  const methods = {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => {
+      store[k] = String(v);
+    },
+    removeItem: (k) => {
+      delete store[k];
+    }
+  };
+  for (const [name, fn] of Object.entries(methods)) {
+    Object.defineProperty(store, name, { value: fn, enumerable: false });
+  }
+  return store;
+}
+
+globalThis.localStorage = fakeStorage();
+globalThis.sessionStorage = fakeStorage();
+globalThis.window = new EventTarget();
+globalThis.location = { hash: "#/play" };
+globalThis.document = Object.assign(new EventTarget(), {
+  visibilityState: "visible",
+  documentElement: {
+    style: { setProperty() {} },
+    classList: { contains: () => false, toggle() {} }
+  },
+  querySelector: () => null
+});
+localStorage.setItem("nuvioTouch.account", JSON.stringify({ accessToken: "token-1" }));
+
+// Each request waits until the test answers it. (Not put back afterwards:
+// the tests above have already run by the time these imports finish.)
+const sent = [];
+globalThis.fetch = (url, init) =>
+  new Promise((resolve) => {
+    sent.push({
+      body: JSON.parse(init.body),
+      answer: (body = { ok: true }) => resolve(new Response(JSON.stringify(body)))
+    });
+  });
+
+const { store } = await import("../../app/js/store.js");
+const { createHandoffReporter } = await import("../../app/js/services/handoff.js");
+store.activeProfileId = "nuvio-1";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const playing = { position: 10, duration: 100, playing: true };
+const reporter = () =>
+  createHandoffReporter(
+    { url: "https://cdn.example/v.mp4", name: "Film", type: "movie", videoId: "tt1" },
+    { onHandedTo() {} }
+  );
+
+test("closing the player while its first report is on its way still clears it", async () => {
+  sent.length = 0;
+  const r = reporter();
+  r.report(playing, true);
+  assert.equal(sent.length, 1);
+  r.stop();
+  sent[0].answer();
+  await tick();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].body.stopped, true);
+  assert.equal(sent[1].body.session, sent[0].body.session);
+});
+
+test("the stop waits for a report on its way, so it's the last word", async () => {
+  sent.length = 0;
+  const r = reporter();
+  r.report(playing, true);
+  sent[0].answer();
+  await tick();
+  r.report({ ...playing, position: 20 }, true);
+  assert.equal(sent.length, 2);
+  r.stop();
+  assert.equal(sent.length, 2); // not before the report lands
+  sent[1].answer();
+  await tick();
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2].body.stopped, true);
+});
+
+test("a player that never reported sends no stop", async () => {
+  sent.length = 0;
+  reporter().stop();
+  await tick();
+  assert.equal(sent.length, 0);
+});
