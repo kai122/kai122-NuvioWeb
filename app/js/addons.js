@@ -178,19 +178,44 @@ export async function search(query) {
   return Promise.all(jobs);
 }
 
+// How long a slow add-on higher in the list gets once one below it has
+// answered, before that answer is used instead.
+const META_GRACE_MS = 3000;
+
+// Every meta add-on is asked at once (one at a time, a hanging first add-on
+// cost 15 s on the Detail screen). The first in the user's order with a meta
+// wins; one that fails or has nothing lets the next one win.
 export async function fetchMeta(type, id) {
   const addons = (await loadAddons()).filter(
     (addon) => addon.manifest && supports(addon, "meta", type, id)
   );
-  for (const addon of addons) {
-    try {
-      const data = await getJSON(`${addon.base}/meta/${type}/${encodeURIComponent(id)}.json`);
-      if (data?.meta) return normalizeMeta(data.meta);
-    } catch (_) {
-      /* try the next add-on */
-    }
-  }
-  return null;
+  // One per add-on: undefined while it's asked, then its meta or null.
+  const metas = addons.map(() => undefined);
+  return new Promise((resolve) => {
+    let grace = null;
+    const finish = (meta) => {
+      clearTimeout(grace);
+      resolve(meta);
+    };
+    const check = () => {
+      const first = metas.findIndex((meta) => meta !== null);
+      if (first < 0) return finish(null);
+      if (metas[first]) return finish(metas[first]);
+      if (!grace && metas.some(Boolean)) {
+        grace = setTimeout(() => finish(metas.find(Boolean)), META_GRACE_MS);
+      }
+    };
+    addons.forEach((addon, i) => {
+      getJSON(`${addon.base}/meta/${type}/${encodeURIComponent(id)}.json`)
+        .then((data) => (data?.meta ? normalizeMeta(data.meta) : null))
+        .catch(() => null)
+        .then((meta) => {
+          metas[i] = meta;
+          check();
+        });
+    });
+    check();
+  });
 }
 
 // "Preload Next Episode Sources": results gathered early are replayed to the

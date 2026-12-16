@@ -43,6 +43,11 @@ test.after(() => {
 
 const json = (body) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
 const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+// A request that never answers (until the app gives up on it).
+const hang = (signal) =>
+  new Promise((_, reject) =>
+    signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))
+  );
 
 function streamAddon(id) {
   return {
@@ -61,7 +66,7 @@ function useAddons(bases) {
   );
 }
 
-const { fetchStreams } = await import("../../app/js/addons.js");
+const { fetchMeta, fetchStreams } = await import("../../app/js/addons.js");
 
 async function streamsFor(type, id, options) {
   const groups = [];
@@ -134,4 +139,80 @@ test("an add-on that failed to answer is asked again next time", async () => {
   assert.equal(streamRequests("tt201"), 2);
   assert.equal(again[0].streams.length, 1);
   assert.equal(again[0].error, undefined);
+});
+
+// --- fetchMeta: every meta add-on asked at once ---------------------------------
+
+function metaAddon(id) {
+  return { id: `test.${id}`, name: id, resources: ["meta"], types: ["movie"], idPrefixes: ["tt"] };
+}
+
+// Lets the fake requests and the app's awaits run (timers are mocked here).
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+// Starts fetchMeta and says whether, and with what, it has finished.
+function watchMeta(type, id) {
+  const state = { done: false, meta: undefined };
+  fetchMeta(type, id).then((meta) => Object.assign(state, { done: true, meta }));
+  return state;
+}
+
+function metaServer(hosts) {
+  answer = (url, signal) => {
+    const host = new URL(url).hostname;
+    if (url.endsWith("/manifest.json")) return json(metaAddon(host));
+    return hosts[host](signal);
+  };
+}
+
+test("a meta add-on that never answers doesn't hold up the next one for 15 s", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  useAddons(["stuck.example", "quick.example"]);
+  metaServer({
+    "stuck.example": hang,
+    "quick.example": () => json({ meta: { id: "tt300", name: "From quick" } })
+  });
+  const state = watchMeta("movie", "tt300");
+  await settle();
+  t.mock.timers.tick(3000);
+  await settle();
+  assert.equal(state.done, true);
+  assert.equal(state.meta.name, "From quick");
+});
+
+test("the first add-on in the user's order wins when it answers in time", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  useAddons(["first.example", "second.example"]);
+  metaServer({
+    "first.example": () =>
+      new Promise((resolve) => setTimeout(resolve, 1000)).then(() =>
+        json({ meta: { id: "tt301", name: "From first" } })
+      ),
+    "second.example": () => json({ meta: { id: "tt301", name: "From second" } })
+  });
+  const state = watchMeta("movie", "tt301");
+  await settle();
+  assert.equal(state.done, false); // waiting for the first one
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(state.meta.name, "From first");
+});
+
+test("a first add-on with nothing for the title lets the next one answer at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  useAddons(["blank.example", "full.example"]);
+  metaServer({
+    "blank.example": () => json({}),
+    "full.example": () => json({ meta: { id: "tt302", name: "From full" } })
+  });
+  const state = watchMeta("movie", "tt302");
+  await settle();
+  assert.equal(state.meta.name, "From full");
+  useAddons(["blank.example"]);
+  const none = watchMeta("movie", "tt303");
+  await settle();
+  assert.equal(none.done, true);
+  assert.equal(none.meta, null);
 });
