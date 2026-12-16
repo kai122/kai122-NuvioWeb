@@ -10,6 +10,7 @@ import worker, {
   nowTake,
   CastRoom,
   onlyTimeMoved,
+  castPrune,
   NOW_STALE_MS
 } from "../../relay/sync-worker.js";
 
@@ -149,6 +150,34 @@ test("a stop from an older player on the same device leaves the newer one's reco
   ).room;
   assert.equal(nowPeek(room, { profile: 1, device: ipad }, t0 + 2000).name, "TV");
   assert.equal(cleanNow(report({ session: "bad id!" })).now.session, "");
+});
+
+test("a report that arrives after its own player's stop doesn't bring the record back", () => {
+  let room = nowReport(null, cleanNow(report({ session: "tvplay1" })).now, t0).room;
+  room = nowReport(
+    room,
+    cleanNow({ profile: 1, device: tv, session: "tvplay1", stopped: true }).now,
+    t0 + 1000
+  ).room;
+  // The report sent just before the player closed lands after the stop.
+  room = nowReport(room, cleanNow(report({ session: "tvplay1" })).now, t0 + 1500).room;
+  assert.equal(nowPeek(room, { profile: 1, device: ipad }, t0 + 2000), null);
+  // A new player on the same device still shows.
+  room = nowReport(room, cleanNow(report({ session: "tvplay2" })).now, t0 + 3000).room;
+  assert.equal(nowPeek(room, { profile: 1, device: ipad }, t0 + 4000).name, "TV");
+});
+
+test("the note of a stopped player is dropped once it's stale", () => {
+  let room = nowReport(null, cleanNow(report({ session: "tvplay1" })).now, t0).room;
+  room = nowReport(
+    room,
+    cleanNow({ profile: 1, device: tv, session: "tvplay1", stopped: true }).now,
+    t0 + 1000
+  ).room;
+  assert.equal(
+    JSON.stringify(castPrune(room, t0 + 1000 + NOW_STALE_MS + 1)).includes("tvplay1"),
+    false
+  );
 });
 
 test("a new player on the same device replaces a record whose stop was lost", () => {

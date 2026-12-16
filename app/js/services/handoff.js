@@ -74,6 +74,7 @@ export function createHandoffReporter(playback, { onHandedTo }) {
   let last = null;
   let sent = false;
   let busy = false;
+  let inFlight = null; // the report on its way, if any
   let done = false;
   const usable = () => !done && profile() > 0 && canCast(playback);
   let again = false; // a forced report waiting for the one in flight
@@ -97,7 +98,7 @@ export function createHandoffReporter(playback, { onHandedTo }) {
     last = { at: now, playing };
     busy = true;
     const { playback: payload } = castPayload(playback, {});
-    post("/cast/now", {
+    inFlight = post("/cast/now", {
       profile: profile(),
       device: clientId(),
       session,
@@ -119,6 +120,7 @@ export function createHandoffReporter(playback, { onHandedTo }) {
       })
       .finally(() => {
         busy = false;
+        inFlight = null;
         if (again) {
           again = false;
           last = null; // the next tick sends at once
@@ -126,15 +128,22 @@ export function createHandoffReporter(playback, { onHandedTo }) {
       });
   }
 
-  // The player closed: clear the record (only this device's own).
+  // The player closed: clear the record (only this device's own). A report
+  // still on its way could land after the stop and bring the record back,
+  // so the stop goes once it has landed (also when it was the first one).
   function stop() {
+    const pending = inFlight;
     const wasSent = sent;
     done = true;
     window.removeEventListener(HANDED_EVENT, onHanded);
-    if (!wasSent || profile() <= 0) return;
-    post("/cast/now", { profile: profile(), device: clientId(), session, stopped: true }).catch(
-      () => {}
-    );
+    const who = profile();
+    if ((!wasSent && !pending) || who <= 0) return;
+    const send = () =>
+      post("/cast/now", { profile: who, device: clientId(), session, stopped: true }).catch(
+        () => {}
+      );
+    if (pending) pending.then(send);
+    else send();
   }
 
   return { report, stop };
