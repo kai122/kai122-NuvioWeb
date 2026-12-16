@@ -84,7 +84,13 @@ function withinOr(promise, ms, fallback) {
 
 function retryFailedManifests() {
   const generation = loadGeneration;
-  const attempt = loadManifests(store.addonUrls());
+  const before = allAddonsPromise;
+  // An add-on that loaded before keeps its manifest even if this try fails.
+  const attempt = Promise.all([before, loadManifests(store.addonUrls())]).then(([had, list]) =>
+    list.map((addon) =>
+      addon.manifest ? addon : had.find((h) => h.url === addon.url && h.manifest) || addon
+    )
+  );
   retrying = attempt;
   attempt.then((list) => {
     if (retrying === attempt) retrying = null;

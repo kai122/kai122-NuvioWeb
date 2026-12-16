@@ -204,7 +204,7 @@ test("an empty stream answer isn't kept, so the add-on is asked again", async ()
   assert.equal(streamRequests("tt203"), 2);
 });
 
-// --- fetchMeta: every meta add-on asked at once ---------------------------------
+// --- fetchMeta: meta add-ons asked in turn ---------------------------------
 
 function metaAddon(id) {
   return { id: `test.${id}`, name: id, resources: ["meta"], types: ["movie"], idPrefixes: ["tt"] };
