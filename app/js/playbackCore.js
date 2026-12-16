@@ -61,3 +61,15 @@ export function tvOrder(list) {
     .sort((a, b) => a.penalty - b.penalty || a.i - b.i)
     .map((x) => x.item);
 }
+
+// Whether an episode or film counts as watched: 95% through, past the point
+// where the Next Episode prompt shows (`threshold`, in seconds), or into the
+// end credits (`creditsStart`, from the skip segments). Skipping the credits
+// to the next episode then ticks this one off instead of leaving it in
+// Continue Watching at 90%.
+export function isFinished({ time, duration, threshold = Infinity, creditsStart = null }) {
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(time)) return false;
+  if (time / duration >= 0.95) return true;
+  if (Number.isFinite(threshold) && time >= threshold) return true;
+  return creditsStart != null && Number.isFinite(creditsStart) && time >= creditsStart;
+}

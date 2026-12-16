@@ -53,8 +53,8 @@ import { canDownloadUrl } from "../downloadsCore.js";
 import { canCast } from "../castCore.js";
 import { castAvailable, playOnTv } from "../services/cast.js";
 import { createHandoffReporter } from "../services/handoff.js";
-import { mkvByName, playMethod } from "../playbackCore.js";
-import { isTvMode, keyAction, pickNext } from "../tvCore.js";
+import { isFinished, mkvByName, playMethod } from "../playbackCore.js";
+import { isTvMode, keyAction, pickNext, playerArrow, toolToRefocus } from "../tvCore.js";
 import {
   isLevelSwipe,
   levelSide,
@@ -354,10 +354,20 @@ export function renderPlayer() {
   let ratingShown = false;
 
   function renderToolbar() {
+    // On the TV a redraw keeps the remote on the same button (by its name).
+    const had = toolbar.contains(document.activeElement)
+      ? document.activeElement.dataset.tool || null
+      : null;
     const tool = (name, label, onClick, active = false) =>
       h(
         "button.player-icon",
-        { type: "button", "aria-label": label, class: active ? "is-active" : "", onclick: onClick },
+        {
+          type: "button",
+          "aria-label": label,
+          "data-tool": name === "back" || name === "chevronRight" ? "more" : name,
+          class: active ? "is-active" : "",
+          onclick: onClick
+        },
         icon(name, 22)
       );
     const items = [
@@ -396,7 +406,10 @@ export function renderPlayer() {
         }
       )
     );
-    fill(toolbar, ...items.filter(Boolean));
+    const buttons = items.filter(Boolean);
+    fill(toolbar, ...buttons);
+    const again = toolToRefocus(had, buttons.map((b) => b.dataset.tool));
+    if (again) toolbar.querySelector(`[data-tool="${again}"]`)?.focus({ preventScroll: true });
   }
 
   // Play on TV: the TV starts where the iPad is, and the iPad pauses.
@@ -693,7 +706,7 @@ export function renderPlayer() {
     const now = Date.now();
     if (!force && now - lastSave < SAVE_EVERY_MS) return;
     lastSave = now;
-    if (video.currentTime / video.duration >= 0.95) {
+    if (watchedNow()) {
       if (finished) return;
       finished = true;
       store.removeProgress(playback.videoId);
@@ -730,6 +743,20 @@ export function renderPlayer() {
     finished = false;
     const { stream, ...entry } = playback;
     store.setProgress({ ...entry, time: video.currentTime, duration: video.duration });
+  }
+
+  // Watched: 95% through, past the Next Episode prompt or into the end credits
+  // (so Skip Credits to the next episode ticks this one off).
+  function watchedNow() {
+    const d = video.duration;
+    const credits = skipSegments.find((seg) => seg.kind === "credits");
+    return isFinished({
+      time: video.currentTime,
+      duration: d,
+      threshold: isEpisode && nextVideo ? thresholdTime() : Infinity,
+      // Only end credits count, in the last quarter.
+      creditsStart: credits && credits.start >= d * 0.75 ? credits.start : null
+    });
   }
 
   // --- Seek bar -------------------------------------------------------------------
@@ -796,14 +823,28 @@ export function renderPlayer() {
   }
 
   // --- Panels ---------------------------------------------------------------------
+  // On the TV, closing a panel puts the remote back on the button that opened
+  // it (the toolbar may have been redrawn meanwhile, so found by its name).
+  let panelOpener = null;
   function closePanel() {
+    const hadFocus = panelHost.contains(document.activeElement);
     fill(panelHost);
     root.classList.remove("has-panel");
     wake();
+    const opener = panelOpener;
+    panelOpener = null;
+    if (!isTvMode() || !opener || !(hadFocus || document.activeElement === document.body)) return;
+    const again =
+      (opener.name && toolbar.querySelector(`[data-tool="${opener.name}"]`)) ||
+      (opener.el.isConnected ? opener.el : null);
+    again?.focus({ preventScroll: true });
   }
 
   function openPanel(panel, { side = "right" } = {}) {
     clearTimeout(hideTimer);
+    const from = document.activeElement;
+    if (from && root.contains(from) && !panelHost.contains(from))
+      panelOpener = { el: from, name: from.dataset?.tool || null };
     const shell = h(
       "div.player-panel-backdrop",
       {
@@ -1611,26 +1652,35 @@ export function renderPlayer() {
 
   function hideSkip() {
     shownSegment = null;
-    // Gone from the screen: OK goes back to pausing and playing.
-    if (document.activeElement === segmentButton) segmentButton.blur();
+    if (document.activeElement === segmentButton) {
+      // The Next Episode card took over from the credits skip: OK plays the
+      // next episode. Otherwise gone from the screen: OK pauses and plays.
+      const play = nextCard.classList.contains("is-on")
+        ? nextCard.querySelector(".player-next-play")
+        : null;
+      if (play && isTvMode()) play.focus({ preventScroll: true });
+      else segmentButton.blur();
+    }
     segmentButton.classList.remove("is-on");
   }
 
-  // On the TV the skip button takes the remote's focus when it shows, so
-  // OK skips at once. Not while a panel, an error or another button the
-  // viewer moved to has the focus.
-  function focusSkipOnTv() {
-    if (!isTvMode() || panelHost.firstChild) return;
+  // On the TV the skip button, and the Next Episode card's Play, take the
+  // remote's focus when they show, so OK skips or plays at once. Not while a
+  // panel, an error or another button the viewer moved to has the focus.
+  function focusOnTv(target) {
+    if (!target || !isTvMode() || panelHost.firstChild) return;
     if (!errorBox.classList.contains("is-hidden")) return;
     const el = document.activeElement;
     const busy =
       el &&
       el !== document.body &&
       el !== segmentButton &&
+      !nextCard.contains(el) &&
       root.contains(el) &&
       root.classList.contains("controls-visible");
-    if (!busy) segmentButton.focus({ preventScroll: true });
+    if (!busy) target.focus({ preventScroll: true });
   }
+  const focusSkipOnTv = () => focusOnTv(segmentButton);
 
   function checkSkip() {
     if (!skipSegments.length || isStatusClip()) return;
@@ -1723,6 +1773,7 @@ export function renderPlayer() {
   function hideNextCard() {
     nextDismissed = true;
     clearInterval(nextTimer);
+    if (nextCard.contains(document.activeElement)) document.activeElement.blur();
     nextCard.classList.remove("is-on");
   }
 
@@ -1769,6 +1820,7 @@ export function renderPlayer() {
       )
     );
     nextCard.classList.add("is-on");
+    focusOnTv(nextCard.querySelector(".player-next-play"));
     if (auto) {
       nextTimer = setInterval(() => {
         if (video.paused) return;
@@ -2437,6 +2489,8 @@ export function renderPlayer() {
 
   function showError(reason) {
     spinner.classList.remove("is-on");
+    // A skip button left with the focus would keep OK from the error's buttons.
+    if (shownSegment) hideSkip();
     errorBox.classList.remove("is-hidden");
     if (offline) {
       fill(
@@ -2689,18 +2743,20 @@ export function renderPlayer() {
       return;
     }
     if (!["up", "down", "left", "right"].includes(action)) return;
-    if (focused) {
+    const plan = playerArrow({
+      action,
+      focused: !!focused,
+      onSkip: focused === segmentButton,
+      panelOpen: !!panelHost.firstChild,
+      errorShown
+    });
+    if (plan === "move") {
       const next = tvMove(focused, action);
       if (next) next.focus();
       // Down past the last row: back to watching; the controls fade as usual.
       else if (action === "down" && !panelHost.firstChild) focused.blur();
-      return;
-    }
-    if (panelHost.firstChild || errorShown || action === "up") {
-      tvFocus(tvEntry());
-      return;
-    }
-    if (action === "left" || action === "right") seekBy(action === "left" ? -10 : 10);
+    } else if (plan === "enter") tvFocus(tvEntry());
+    else if (plan === "back" || plan === "forward") seekBy(plan === "back" ? -10 : 10);
   };
   window.addEventListener("nuvio:tvkey", onTvKey);
 

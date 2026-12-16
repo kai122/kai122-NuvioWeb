@@ -203,6 +203,23 @@ export const store = {
   saveForProfile(profileId, key, value) {
     write(`${key}.${profileId}`, value);
   },
+  // Everything kept for a profile, as one string: equal before and after a
+  // sync means the sync changed nothing for it. Null if storage can't be read.
+  profileFingerprint(profileId = this.activeProfileId) {
+    try {
+      const suffix = `.${profileId}`;
+      return Object.keys(localStorage)
+        .filter(
+          (k) =>
+            k.startsWith(PREFIX) && k.endsWith(suffix) && !k.startsWith(`${PREFIX}syncBaseline.`)
+        )
+        .sort()
+        .map((k) => `${k}=${localStorage.getItem(k)}`)
+        .join("\n");
+    } catch (_) {
+      return null;
+    }
+  },
   // Tells the companion sync (companionSync.js) that data it shares between
   // devices changed: watch time, hidden Continue Watching cards, shows taken
   // out of the Library, seen new episodes.

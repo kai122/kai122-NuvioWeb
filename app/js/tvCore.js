@@ -186,3 +186,47 @@ export function describeKey(event) {
 export function isVidaaApp(ua) {
   return /VIDAA\/\d/.test(String(ua || ""));
 }
+
+// Where focus goes when a page comes back (Back, or Home rebuilt by a sync):
+// the element you left if it's still there, otherwise the item nearest the
+// box it had (the page is scrolled back to the same place, so the box still
+// lines up). Null when nothing was saved: the page starts at its first item.
+// `saved` is { el, rect }; `items` are { el, rect }.
+export function restoreTarget(saved, items) {
+  if (!saved || !items?.length) return null;
+  if (saved.el && items.some((item) => item.el === saved.el)) return saved.el;
+  if (!saved.rect) return null;
+  const s = centre(saved.rect);
+  let best = null;
+  let bestDistance = Infinity;
+  for (const item of items) {
+    const c = centre(item.rect);
+    const d = (c.x - s.x) ** 2 + (c.y - s.y) ** 2;
+    if (d < bestDistance) {
+      best = item.el;
+      bestDistance = d;
+    }
+  }
+  return best;
+}
+
+// What an arrow does in the player on the TV: "move" focus between the
+// controls, "enter" the controls (or a panel / the error box), or seek
+// "back" / "forward" 10 s. While Skip Intro (or Skip Recap...) has the focus,
+// Left and Right still seek, so taking the focus for OK costs nothing.
+export function playerArrow({ action, focused, onSkip, panelOpen, errorShown }) {
+  const sideways = action === "left" || action === "right";
+  if (focused && onSkip && sideways && !panelOpen && !errorShown)
+    return action === "left" ? "back" : "forward";
+  if (focused) return "move";
+  if (panelOpen || errorShown || action === "up") return "enter";
+  if (sideways) return action === "left" ? "back" : "forward";
+  return "none";
+}
+
+// After the player's toolbar is redrawn, the button to focus again: the one
+// with the same name, or the first if it went away. Null if none had focus.
+export function toolToRefocus(name, names) {
+  if (!name || !names?.length) return null;
+  return names.includes(name) ? name : names[0];
+}

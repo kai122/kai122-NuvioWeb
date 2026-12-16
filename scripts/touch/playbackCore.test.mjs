@@ -87,3 +87,18 @@ test("tvOrder puts Dolby Vision and AV1 sources last and keeps the rest in order
   // The list itself is left as it was.
   assert.equal(list[0].id, "dv");
 });
+
+test("isFinished: 95% through, past the next-episode prompt, or into the end credits", async () => {
+  const { isFinished } = await import("../../app/js/playbackCore.js");
+  const d = 24 * 60;
+  assert.equal(isFinished({ time: 0.95 * d, duration: d, threshold: Infinity }), true);
+  assert.equal(isFinished({ time: 12 * 60, duration: d, threshold: 0.95 * d }), false);
+  // Skip Credits at 21:00 of 24:00, credits from 20:50.
+  assert.equal(
+    isFinished({ time: 21 * 60, duration: d, threshold: 0.95 * d, creditsStart: 20 * 60 + 50 }),
+    true
+  );
+  // "2 minutes before the end" prompt mode.
+  assert.equal(isFinished({ time: 22 * 60 + 1, duration: d, threshold: 22 * 60 }), true);
+  assert.equal(isFinished({ time: 30, duration: 0, threshold: Infinity }), false);
+});

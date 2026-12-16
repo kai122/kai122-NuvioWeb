@@ -148,29 +148,30 @@ function buildHero(items) {
     clearTimeout(scrollSettle);
     scrollSettle = setTimeout(() => (scrolling = false), 2500);
   };
-  window.addEventListener("keydown", onKey, { passive: true });
+  // Capture phase: tv.js handles the remote's keys while capturing and stops
+  // them there, so a bubbling listener never hears them.
+  window.addEventListener("keydown", onKey, { capture: true, passive: true });
 
-  let onScreen = true;
+  // The carousel rests while it's scrolled out of view, while Home isn't the
+  // page on screen (Home is kept when you leave it) and while the app is
+  // hidden. Coming back to the app doesn't wake a hero that's out of view.
+  let inView = true;
   function restart() {
     clearInterval(timer);
-    if (onScreen && !prefersReducedMotion() && items.length > 1)
+    if (inView && !document.hidden && !prefersReducedMotion() && items.length > 1)
       timer = setInterval(() => {
-        if (!scrolling) show(index + 1);
+        if (!scrolling && hero.isConnected) show(index + 1);
       }, HERO_INTERVAL_MS);
   }
-  // The carousel rests while it's scrolled out of view or the app is hidden.
   const visibility =
     "IntersectionObserver" in window
       ? new IntersectionObserver((entries) => {
-          onScreen = entries[entries.length - 1].isIntersecting;
+          inView = entries[entries.length - 1].isIntersecting;
           restart();
         })
       : null;
   visibility?.observe(hero);
-  const onHidden = () => {
-    onScreen = !document.hidden;
-    restart();
-  };
+  const onHidden = () => restart();
   document.addEventListener("visibilitychange", onHidden);
 
   // Horizontal swipe changes the item.
@@ -206,7 +207,7 @@ function buildHero(items) {
       visibility?.disconnect();
       document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("scroll", onPageScroll);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, { capture: true });
     }
   };
 }
@@ -343,6 +344,7 @@ export function renderHome() {
     .then((section) => section && fill(picksSlot, section))
     .catch(() => {});
   let hero = null;
+  let destroyed = false;
 
   const observer =
     "IntersectionObserver" in window
@@ -421,7 +423,8 @@ export function renderHome() {
                 idle(() => track.append(...cards.slice(12)));
               }
               const heroAllowed = showHero && (!heroCatalogs || heroCatalogs.includes(entry.key));
-              if (!hero && heroAllowed) {
+              // Home may have been thrown away (a sync rebuilt it) before this row came.
+              if (!hero && heroAllowed && !destroyed) {
                 const heroItems = items.filter((item) => item.background).slice(0, HERO_COUNT);
                 if (heroItems.length) {
                   hero = buildHero(heroItems);
@@ -445,6 +448,7 @@ export function renderHome() {
       drawCw();
     },
     destroy() {
+      destroyed = true;
       hero?.stop();
       observer?.disconnect();
     }

@@ -246,20 +246,26 @@ async function boot() {
 
 // Pull the latest from the Nuvio account (what was watched or saved on the
 // other devices), then rebuild Home.
+// Nothing changed for this profile (the TV syncs every minute): Home stays as
+// it is, so its focus and hero don't reset.
 function refreshFromAccount() {
   if (!account()) return;
+  const before = store.profileFingerprint();
   downloadAccount()
     // Stats, hidden Continue Watching cards and seen episodes from the other
     // devices (what the Nuvio account doesn't keep).
     .then(() => pullCompanion().catch(() => {}))
     .then(() => runAutoLibrary().catch(() => {}))
     .then(() => {
-      homeScreen?.destroy?.();
-      homeScreen = null;
+      if (before !== null && store.profileFingerprint() === before) return;
       // Rebuild Home now only if it won't jump while someone is scrolling it
       // (or, on the TV, moving around it with the remote).
-      if (parseRoute().name === "home" && window.scrollY < 80 && !remoteBusy())
-        show(parseRoute(), "forward");
+      const rebuildNow = parseRoute().name === "home" && window.scrollY < 80 && !remoteBusy();
+      // The TV keeps the remote's place on the card nearest the one focused.
+      if (rebuildNow) window.dispatchEvent(new CustomEvent("nuvio:home-rebuild"));
+      homeScreen?.destroy?.();
+      homeScreen = null;
+      if (rebuildNow) show(parseRoute(), "forward");
     })
     .catch(() => {});
 }
