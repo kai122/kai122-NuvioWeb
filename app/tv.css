@@ -593,3 +593,14 @@ html.tv .player-skip-segment:focus {
   outline-offset: 4px;
   transform: scale(1.06);
 }
+
+/* The remote can land on the seek bar: a clear ring and a bigger thumb. */
+html.tv .player-progress:focus {
+  outline: 3px solid #fff;
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+html.tv .player-progress:focus .player-progress-thumb {
+  opacity: 1;
+  transform: scale(1.2);
+}

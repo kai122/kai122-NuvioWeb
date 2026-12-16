@@ -225,9 +225,9 @@ export function restoreReady(saved, items) {
 // controls, "enter" the controls (or a panel / the error box), or seek
 // "back" / "forward" 10 s. While Skip Intro (or Skip Recap...) has the focus,
 // Left and Right still seek, so taking the focus for OK costs nothing.
-export function playerArrow({ action, focused, onSkip, panelOpen, errorShown }) {
+export function playerArrow({ action, focused, onSkip, onBar, panelOpen, errorShown }) {
   const sideways = action === "left" || action === "right";
-  if (focused && onSkip && sideways && !panelOpen && !errorShown)
+  if (focused && (onSkip || onBar) && sideways && !panelOpen && !errorShown)
     return action === "left" ? "back" : "forward";
   if (focused) return "move";
   if (panelOpen || errorShown || action === "up") return "enter";
@@ -240,4 +240,34 @@ export function playerArrow({ action, focused, onSkip, panelOpen, errorShown }) 
 export function toolToRefocus(name, names) {
   if (!name || !names?.length) return null;
   return names.includes(name) ? name : names[0];
+}
+
+// Fast seeking with the remote. A tap moves 10 s; pressing again quickly,
+// or holding the button, moves further each time.
+export function scrubStep(count) {
+  if (count >= 10) return 120;
+  if (count >= 6) return 60;
+  if (count >= 3) return 30;
+  return 10;
+}
+
+// Where a scrub lands: inside the video, a second short of the end (so a
+// scrub never ends the episode by itself).
+export function scrubTarget(from, dir, count, duration) {
+  if (!Number.isFinite(duration) || duration <= 0) return from;
+  const to = from + dir * scrubStep(count);
+  return Math.max(0, Math.min(duration - 2, to));
+}
+
+// When the Next Episode card shows. On the TV only at real end credits (in
+// the last quarter) or in the last 20 seconds, so it never cuts the ending
+// short; elsewhere the viewer's own setting.
+export const TV_END_S = 20;
+export function nextPromptAt({ duration, threshold, creditsStart, tv }) {
+  if (!Number.isFinite(duration) || duration <= 0) return Infinity;
+  if (!tv) return threshold;
+  const lastBit = Math.max(0, duration - TV_END_S);
+  const credits =
+    Number.isFinite(creditsStart) && creditsStart >= duration * 0.75 ? creditsStart : Infinity;
+  return Math.min(credits, lastBit);
 }

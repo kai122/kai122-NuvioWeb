@@ -54,7 +54,16 @@ import { canCast } from "../castCore.js";
 import { castAvailable, playOnTv } from "../services/cast.js";
 import { createHandoffReporter } from "../services/handoff.js";
 import { isFinished, mkvByName, playMethod } from "../playbackCore.js";
-import { isTvMode, keyAction, pickNext, playerArrow, toolToRefocus } from "../tvCore.js";
+import {
+  isTvMode,
+  keyAction,
+  pickNext,
+  playerArrow,
+  toolToRefocus,
+  scrubTarget,
+  nextPromptAt,
+  TV_END_S
+} from "../tvCore.js";
 import {
   isLevelSwipe,
   levelSide,
@@ -257,7 +266,8 @@ export function renderPlayer() {
   const scrubLabel = h("div.player-scrub-label.is-hidden");
   const progress = h(
     "div.player-progress",
-    { role: "slider", "aria-label": "Seek" },
+    // On the TV the remote can land on the bar and move along it.
+    { role: "slider", "aria-label": "Seek", ...(isTvMode() ? { tabindex: "0" } : {}) },
     h("div.player-progress-track", {}, buffered, progressFill),
     thumb,
     scrubLabel
@@ -348,6 +358,8 @@ export function renderPlayer() {
   let nextShown = false;
   let nextDismissed = false;
   let nextTimer = null;
+  let nextLeft = 0; // the iPad countdown's seconds left
+  let nextLabel = null;
   let preloaded = false;
   let finished = false;
   let pauseTimer = null;
@@ -797,6 +809,51 @@ export function renderPlayer() {
   };
   progress.addEventListener("pointerup", endScrub);
   progress.addEventListener("pointercancel", endScrub);
+
+  // --- Scrubbing with the remote (TV) ------------------------------------------------
+  // Left and Right preview a spot on the bar instead of seeking at once. A
+  // tap moves 10 s; pressing again quickly or holding moves further each
+  // time (30 s, 1 min, 2 min). The video jumps there once the presses stop,
+  // or at once on OK; Back puts it back.
+  const SCRUB_SETTLE_MS = 700;
+  let remoteScrub = null;
+  function scrubBy(dir) {
+    const d = video.duration;
+    if (!Number.isFinite(d) || d <= 0) return;
+    const from = remoteScrub ? remoteScrub.target : video.currentTime;
+    const count = remoteScrub && remoteScrub.dir === dir ? remoteScrub.count + 1 : 1;
+    if (remoteScrub) clearTimeout(remoteScrub.timer);
+    const target = scrubTarget(from, dir, count, d);
+    remoteScrub = { dir, count, target, timer: setTimeout(commitScrub, SCRUB_SETTLE_MS) };
+    scrubbing = true;
+    progress.classList.add("is-scrubbing");
+    scrubLabel.classList.remove("is-hidden");
+    previewScrub(target / d);
+    const delta = target - video.currentTime;
+    seekBadge.textContent = `${delta >= 0 ? "+" : "−"}${formatTime(Math.abs(delta))}  ·  ${formatTime(target)}`;
+    seekBadge.classList.add("is-on");
+    wake();
+  }
+  function endRemoteScrub() {
+    if (!remoteScrub) return null;
+    clearTimeout(remoteScrub.timer);
+    const { target } = remoteScrub;
+    remoteScrub = null;
+    scrubbing = false;
+    progress.classList.remove("is-scrubbing");
+    scrubLabel.classList.add("is-hidden");
+    seekBadge.classList.remove("is-on");
+    return target;
+  }
+  function commitScrub() {
+    const target = endRemoteScrub();
+    if (target != null && Number.isFinite(target)) video.currentTime = target;
+    syncTime();
+  }
+  function cancelScrub() {
+    endRemoteScrub();
+    syncTime();
+  }
 
   // --- Toolbar actions ------------------------------------------------------------
   function cycleFit() {
@@ -1780,9 +1837,48 @@ export function renderPlayer() {
     nextCard.classList.remove("is-on");
   }
 
+  // When the Next Episode card shows: on the TV only at the real end
+  // credits or in the last 20 s; on the iPad the viewer's own setting.
+  function promptAt() {
+    const credits = skipSegments.find((seg) => seg.kind === "credits");
+    return nextPromptAt({
+      duration: video.duration,
+      threshold: thresholdTime(),
+      creditsStart: credits ? credits.start : null,
+      tv: isTvMode()
+    });
+  }
+
+  // On the TV the card never plays the next episode early: it counts down
+  // the last 20 s and the next one starts when this one really ends.
+  function tvNextLabel() {
+    const left = Math.ceil((video.duration || 0) - video.currentTime);
+    return pref("pb.autoNext", true) && left <= TV_END_S ? `Next episode in ${left}` : "Up next";
+  }
+
+  // Seeking back before the card's time puts it away (it comes back at the
+  // end); seeking while it shows starts the countdown again.
+  function onSeekForNext() {
+    if (!nextShown || nextDismissed) return;
+    if (video.currentTime < promptAt() - 1) {
+      nextShown = false;
+      clearInterval(nextTimer);
+      if (nextCard.contains(document.activeElement)) document.activeElement.blur();
+      nextCard.classList.remove("is-on");
+      return;
+    }
+    nextLeft = NEXT_COUNTDOWN_S;
+    if (nextLabel && !isTvMode() && pref("pb.autoNext", true))
+      nextLabel.textContent = `Next episode in ${nextLeft}`;
+  }
+
   function checkNext() {
     if (!nextVideo || nextDismissed) return;
-    const at = thresholdTime();
+    if (nextShown && isTvMode() && nextLabel) {
+      const text = tvNextLabel();
+      if (nextLabel.textContent !== text) nextLabel.textContent = text;
+    }
+    const at = promptAt();
     // Start looking for sources a minute before the prompt.
     if (
       !preloaded &&
@@ -1795,13 +1891,15 @@ export function renderPlayer() {
     }
     if (nextShown || video.currentTime < at) return;
     nextShown = true;
+    const tv = isTvMode();
     const auto = pref("pb.autoNext", true);
-    let left = NEXT_COUNTDOWN_S;
+    nextLeft = NEXT_COUNTDOWN_S;
     const label = h(
       "span.player-next-count",
       {},
-      auto ? `Next episode in ${left}` : "Next episode"
+      tv ? tvNextLabel() : auto ? `Next episode in ${nextLeft}` : "Next episode"
     );
+    nextLabel = label;
     fill(
       nextCard,
       nextVideo.thumbnail ? img(nextVideo.thumbnail, "player-next-img", "") : null,
@@ -1824,12 +1922,14 @@ export function renderPlayer() {
     );
     nextCard.classList.add("is-on");
     focusOnTv(nextCard.querySelector(".player-next-play"));
-    if (auto) {
+    // The TV plays the next episode on "ended" instead.
+    if (auto && !tv) {
+      clearInterval(nextTimer);
       nextTimer = setInterval(() => {
-        if (video.paused) return;
-        left -= 1;
-        label.textContent = `Next episode in ${left}`;
-        if (left <= 0) playNext();
+        if (video.paused || scrubbing) return;
+        nextLeft -= 1;
+        label.textContent = `Next episode in ${nextLeft}`;
+        if (nextLeft <= 0) playNext();
       }, 1000);
     }
   }
@@ -1925,7 +2025,10 @@ export function renderPlayer() {
   });
   video.addEventListener("progress", syncTime);
   // After a seek, say where at once, so a takeover starts at the new spot.
-  video.addEventListener("seeked", () => reportHandoff(true));
+  video.addEventListener("seeked", () => {
+    reportHandoff(true);
+    onSeekForNext();
+  });
   video.addEventListener("play", () => {
     reportHandoff(false);
     syncPlayState();
@@ -2639,7 +2742,7 @@ export function renderPlayer() {
   const reachable = (el) =>
     !el.disabled && el.getClientRects().length > 0 && getComputedStyle(el).pointerEvents !== "none";
   const tvButtons = (scope) =>
-    Array.from(scope.querySelectorAll("button, a[href]")).filter(
+    Array.from(scope.querySelectorAll("button, a[href], .player-progress[tabindex]")).filter(
       (el) => reachable(el) && (scope !== root || !panelHost.contains(el))
     );
   function tvScope() {
@@ -2702,7 +2805,10 @@ export function renderPlayer() {
       return;
     }
     if (action === "back") {
-      if (panelHost.firstChild) closePanel();
+      if (remoteScrub) cancelScrub();
+      else if (panelHost.firstChild) closePanel();
+      // Back puts the Next Episode card away and keeps watching to the end.
+      else if (nextCard.classList.contains("is-on")) hideNextCard();
       else back();
       return;
     }
@@ -2725,7 +2831,12 @@ export function renderPlayer() {
       return;
     }
     if (action === "rw" || action === "ff") {
-      seekBy(action === "rw" ? -10 : 10);
+      scrubBy(action === "rw" ? -1 : 1);
+      return;
+    }
+    // OK while moving along the bar: go there now.
+    if (action === "ok" && remoteScrub) {
+      commitScrub();
       return;
     }
     // Controls that had faded out: a button left focused on them doesn't
@@ -2744,6 +2855,10 @@ export function renderPlayer() {
         else togglePlay();
         return;
       }
+      if (focused === progress) {
+        togglePlay();
+        return;
+      }
       focused.click();
       // A button that opened a panel: carry on inside it.
       if (panelHost.firstChild && !panelHost.contains(document.activeElement))
@@ -2755,6 +2870,7 @@ export function renderPlayer() {
       action,
       focused: !!focused,
       onSkip: focused === segmentButton,
+      onBar: focused === progress,
       panelOpen: !!panelHost.firstChild,
       errorShown
     });
@@ -2764,7 +2880,7 @@ export function renderPlayer() {
       // Down past the last row: back to watching; the controls fade as usual.
       else if (action === "down" && !panelHost.firstChild) focused.blur();
     } else if (plan === "enter") tvFocus(tvEntry());
-    else if (plan === "back" || plan === "forward") seekBy(plan === "back" ? -10 : 10);
+    else if (plan === "back" || plan === "forward") scrubBy(plan === "back" ? -1 : 1);
   };
   window.addEventListener("nuvio:tvkey", onTvKey);
 
@@ -2896,6 +3012,7 @@ export function renderPlayer() {
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("nuvio:tvkey", onTvKey);
       closed = true;
+      if (remoteScrub) clearTimeout(remoteScrub.timer);
       clearInterval(handoffTimer);
       handoff.stop();
       clearWatch();
