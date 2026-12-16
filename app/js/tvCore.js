@@ -216,8 +216,9 @@ export function restoreTarget(saved, items) {
 // Whether a rebuilt page has the rows back that `saved` was on: true once the
 // same title shows again, or when there's no title to look for.
 export function restoreReady(saved, items) {
-  if (!saved?.key) return true;
-  return (items || []).some((item) => item.key === saved.key || (saved.el && item.el === saved.el));
+  // Still on the page (Back to a kept page): no need to wait for anything.
+  if (!saved?.key || (saved.el && saved.el.isConnected)) return true;
+  return (items || []).some((item) => item.key === saved.key);
 }
 
 // What an arrow does in the player on the TV: "move" focus between the

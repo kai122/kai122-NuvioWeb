@@ -433,6 +433,7 @@ function onKey(event) {
 
 function focusPage(name, preferred, routeSeq) {
   let tries = 0;
+  let titleWaits = 0;
   const startView = document.querySelector("main.view");
   const before = startView ? startView.firstElementChild : null;
   const attempt = () => {
@@ -450,8 +451,8 @@ function focusPage(name, preferred, routeSeq) {
       const items = focusables(view).map((item) => ({ ...item, key: keyOf(item.el) }));
       // A rebuilt page's rows come in over a moment: wait up to 2 s for the
       // same title before settling for whatever is nearest.
-      if (!restoreReady(preferred, items) && tries < 10) {
-        tries += 1;
+      if (!restoreReady(preferred, items) && titleWaits < 10) {
+        titleWaits += 1;
         setTimeout(attempt, 200);
         return;
       }
@@ -495,7 +496,7 @@ function onRouteChange(route, direction) {
 
 // What stays the same for a card when Home is rebuilt: its link.
 function keyOf(el) {
-  return (el && (el.getAttribute("href") || el.dataset?.id)) || null;
+  return (el && (el.getAttribute?.("href") || el.dataset?.id)) || null;
 }
 
 function saveFocus(el) {
