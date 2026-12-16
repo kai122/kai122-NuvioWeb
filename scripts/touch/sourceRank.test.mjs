@@ -118,7 +118,7 @@ test("emptyStreamsMessage: every add-on failing reads as a connection problem", 
   const empty = { addon: {}, streams: [] };
   assert.equal(
     emptyStreamsMessage([failed, failed]),
-    "Couldn't reach your stream add-ons. Check your connection and tap Refresh."
+    "Couldn't reach your stream add-ons. Check your connection and choose Refresh."
   );
   assert.equal(emptyStreamsMessage([failed, empty]), "No streams found for this title.");
   assert.equal(emptyStreamsMessage([empty]), "No streams found for this title.");

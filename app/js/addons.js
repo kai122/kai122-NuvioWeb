@@ -59,31 +59,72 @@ export async function fetchManifest(manifestUrl) {
 let allAddonsPromise = null;
 let allAddonsKey = "";
 let allAddonsRetry = false; // the last load had add-ons whose manifest didn't load
+let loadGeneration = 0;
+let retrying = null; // a second try at the failed manifests, while it runs
+let retryAfter = 0;
+const RETRY_WAIT_MS = 3000; // how long a caller waits for that second try
+const RETRY_BACKOFF_MS = 30000; // after a second try fails, the next one waits this long
+
+function loadManifests(urls) {
+  return Promise.all(
+    urls.map((url) =>
+      fetchManifest(url).catch((error) => ({ url, base: baseOf(url), manifest: null, error }))
+    )
+  );
+}
+
+// The list from `promise` if it comes within `ms`, else `fallback`.
+function withinOr(promise, ms, fallback) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+function retryFailedManifests() {
+  const generation = loadGeneration;
+  const attempt = loadManifests(store.addonUrls());
+  retrying = attempt;
+  attempt.then((list) => {
+    if (retrying === attempt) retrying = null;
+    if (generation !== loadGeneration) return; // the list changed meanwhile
+    allAddonsPromise = attempt;
+    allAddonsRetry = list.some((addon) => !addon.manifest);
+    retryAfter = Date.now() + RETRY_BACKOFF_MS;
+  });
+}
+
 // All installed add-ons in the user's order, each with { enabled }.
-// Reloaded when the list changes (e.g. switching to a profile with its own),
-// and asked again while any add-on failed to load (offline at launch, or too
-// slow): manifests that did load are still cached, so that costs little.
+// Reloaded when the list changes (e.g. switching to a profile with its own).
+// While any add-on failed to load (offline at launch, or too slow), the
+// failed ones are tried again: manifests that did load are still cached, so
+// that costs little. Callers wait at most a few seconds for that try, then get
+// the list they had, and after a failed try the next waits half a minute.
 export function loadAllAddons({ refresh = false } = {}) {
   const key = store.addonUrls().join("\n");
-  if (!allAddonsPromise || refresh || key !== allAddonsKey || allAddonsRetry) {
+  let ready;
+  if (!allAddonsPromise || refresh || key !== allAddonsKey) {
+    loadGeneration += 1;
+    const generation = loadGeneration;
     allAddonsKey = key;
     allAddonsRetry = false;
-    const attempt = Promise.all(
-      store
-        .addonUrls()
-        .map((url) =>
-          fetchManifest(url).catch((error) => ({ url, base: baseOf(url), manifest: null, error }))
-        )
-    );
+    retrying = null;
+    retryAfter = 0;
+    const attempt = loadManifests(store.addonUrls());
     allAddonsPromise = attempt;
     attempt.then((list) => {
-      if (allAddonsPromise === attempt && list.some((addon) => !addon.manifest)) {
-        allAddonsRetry = true;
-      }
+      if (generation === loadGeneration) allAddonsRetry = list.some((addon) => !addon.manifest);
     });
+    ready = attempt;
+  } else if (allAddonsRetry && (retrying || Date.now() >= retryAfter)) {
+    if (!retrying) retryFailedManifests();
+    ready = withinOr(retrying, RETRY_WAIT_MS, allAddonsPromise);
+  } else {
+    ready = allAddonsPromise;
   }
   const disabled = store.disabledAddons();
-  return allAddonsPromise.then((list) =>
+  return ready.then((list) =>
     list.map((addon) => ({ ...addon, enabled: !disabled.has(addon.url) }))
   );
 }
@@ -178,42 +219,66 @@ export async function search(query) {
   return Promise.all(jobs);
 }
 
-// How long a slow add-on higher in the list gets once one below it has
-// answered, before that answer is used instead.
+// The first meta add-on is asked at once; each next one is asked
+// META_STAGGER_MS later, or straight away once every add-on before it has
+// answered with nothing, so a quick first add-on is usually the only one asked
+// (the Detail screen and background refreshes both use this).
+const META_STAGGER_MS = 1500;
+// After this long, the first answer that came is used even if an add-on higher
+// in the user's order is still being asked.
 const META_GRACE_MS = 3000;
 
-// Every meta add-on is asked at once (one at a time, a hanging first add-on
-// cost 15 s on the Detail screen). The first in the user's order with a meta
-// wins; one that fails or has nothing lets the next one win.
+// The first add-on in the user's order with a meta for the title wins; a
+// hanging one no longer costs 15 s.
 export async function fetchMeta(type, id) {
   const addons = (await loadAddons()).filter(
     (addon) => addon.manifest && supports(addon, "meta", type, id)
   );
-  // One per add-on: undefined while it's asked, then its meta or null.
+  // One per add-on: undefined while unasked or asked, then its meta or null.
   const metas = addons.map(() => undefined);
+  const asked = addons.map(() => false);
+  const timers = [];
   return new Promise((resolve) => {
-    let grace = null;
+    let finished = false;
+    let graceOver = false;
     const finish = (meta) => {
-      clearTimeout(grace);
+      if (finished) return;
+      finished = true;
+      timers.forEach(clearTimeout);
       resolve(meta);
     };
     const check = () => {
+      if (finished) return;
       const first = metas.findIndex((meta) => meta !== null);
       if (first < 0) return finish(null);
       if (metas[first]) return finish(metas[first]);
-      if (!grace && metas.some(Boolean)) {
-        grace = setTimeout(() => finish(metas.find(Boolean)), META_GRACE_MS);
-      }
+      if (graceOver && metas.some(Boolean)) return finish(metas.find(Boolean));
+      // Everyone before the first open one said nothing: ask it now.
+      if (!asked[first]) ask(first);
     };
-    addons.forEach((addon, i) => {
-      getJSON(`${addon.base}/meta/${type}/${encodeURIComponent(id)}.json`)
+    const ask = (i) => {
+      if (finished || asked[i]) return;
+      asked[i] = true;
+      getJSON(`${addons[i].base}/meta/${type}/${encodeURIComponent(id)}.json`)
         .then((data) => (data?.meta ? normalizeMeta(data.meta) : null))
         .catch(() => null)
         .then((meta) => {
           metas[i] = meta;
           check();
         });
-    });
+    };
+    if (addons.length) {
+      ask(0);
+      for (let i = 1; i < addons.length; i++) {
+        timers.push(setTimeout(() => ask(i), i * META_STAGGER_MS));
+      }
+      timers.push(
+        setTimeout(() => {
+          graceOver = true;
+          check();
+        }, META_GRACE_MS)
+      );
+    }
     check();
   });
 }
@@ -252,8 +317,8 @@ export async function fetchStreams(type, videoId, onResult, { refresh = false } 
 
 // Each add-on's answer for a video, kept for a few minutes, so opening the
 // player from the Streams screen, or the player's fallback to another source,
-// doesn't ask every add-on again and wait for the slowest one. Failed answers
-// aren't kept.
+// doesn't ask every add-on again and wait for the slowest one. Failed and
+// empty answers aren't kept.
 const streamAnswers = new Map();
 const STREAM_ANSWER_TTL_MS = 3 * 60 * 1000;
 
@@ -282,7 +347,10 @@ async function fetchStreamsLive(type, videoId, onResult, { refresh = false } = {
       try {
         const data = await getJSON(url, { timeout: 25000, cache: false });
         const streams = data?.streams || [];
-        keepStreamAnswer(url, streams);
+        // An empty answer isn't kept: add-ons that scrape often find more a
+        // moment later.
+        if (streams.length) keepStreamAnswer(url, streams);
+        else streamAnswers.delete(url);
         onResult({ addon, streams });
       } catch (error) {
         streamAnswers.delete(url);

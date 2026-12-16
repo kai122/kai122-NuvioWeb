@@ -141,6 +141,69 @@ test("an add-on that failed to answer is asked again next time", async () => {
   assert.equal(again[0].error, undefined);
 });
 
+test("a stream add-on that stays down doesn't make every later call wait for it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  useAddons(["ok.example", "stuck.example"]);
+  answer = (url, signal) => {
+    if (url.startsWith("https://stuck.example/")) return hang(signal);
+    if (url.endsWith("/manifest.json")) return json(streamAddon("ok"));
+    return json({ streams: [{ url: "https://ok.example/v.mp4" }] });
+  };
+  // First load: waits for the stuck manifest to time out.
+  let groups = null;
+  streamsFor("movie", "tt110").then((g) => (groups = g));
+  await settle();
+  t.mock.timers.tick(15000);
+  await settle();
+  assert.equal(groups.length, 1);
+
+  // Next call: the stuck one is tried again, but this call waits only 3 s.
+  asked = [];
+  groups = null;
+  streamsFor("movie", "tt111").then((g) => (groups = g));
+  await settle();
+  assert.equal(groups, null);
+  t.mock.timers.tick(3000);
+  await settle();
+  assert.equal(groups.length, 1);
+  assert.deepEqual(
+    asked.filter((url) => url.endsWith("/manifest.json")),
+    ["https://stuck.example/manifest.json"]
+  );
+
+  // A call while that try is still running doesn't start another one.
+  asked = [];
+  groups = null;
+  streamsFor("movie", "tt112").then((g) => (groups = g));
+  await settle();
+  t.mock.timers.tick(3000);
+  await settle();
+  assert.equal(groups.length, 1);
+  assert.equal(asked.filter((url) => url.endsWith("/manifest.json")).length, 0);
+
+  // Once the try has failed, the next calls don't wait at all for a while.
+  t.mock.timers.tick(15000);
+  await settle();
+  asked = [];
+  groups = null;
+  streamsFor("movie", "tt113").then((g) => (groups = g));
+  await settle();
+  assert.equal(groups.length, 1);
+  assert.equal(asked.filter((url) => url.endsWith("/manifest.json")).length, 0);
+});
+
+test("an empty stream answer isn't kept, so the add-on is asked again", async () => {
+  useAddons(["empty.example"]);
+  answer = (url) => {
+    if (url.endsWith("/manifest.json")) return json(streamAddon("empty"));
+    return json({ streams: [] });
+  };
+  asked = [];
+  await streamsFor("movie", "tt203");
+  await streamsFor("movie", "tt203");
+  assert.equal(streamRequests("tt203"), 2);
+});
+
 // --- fetchMeta: every meta add-on asked at once ---------------------------------
 
 function metaAddon(id) {
@@ -198,6 +261,22 @@ test("the first add-on in the user's order wins when it answers in time", async 
   t.mock.timers.tick(1000);
   await settle();
   assert.equal(state.meta.name, "From first");
+});
+
+test("a quick first meta add-on is the only one asked", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  useAddons(["main.example", "spare.example"]);
+  metaServer({
+    "main.example": () => json({ meta: { id: "tt304", name: "From main" } }),
+    "spare.example": () => json({ meta: { id: "tt304", name: "From spare" } })
+  });
+  asked = [];
+  const state = watchMeta("movie", "tt304");
+  await settle();
+  assert.equal(state.meta.name, "From main");
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.ok(!asked.some((url) => url.startsWith("https://spare.example/meta/")));
 });
 
 test("a first add-on with nothing for the title lets the next one answer at once", async (t) => {

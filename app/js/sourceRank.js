@@ -115,6 +115,6 @@ export function rankSources(list, { target, preferSmall }) {
 export function emptyStreamsMessage(groups) {
   const failed = groups.length > 0 && groups.every((group) => group.error);
   return failed
-    ? "Couldn't reach your stream add-ons. Check your connection and tap Refresh."
+    ? "Couldn't reach your stream add-ons. Check your connection and choose Refresh."
     : "No streams found for this title.";
 }

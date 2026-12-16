@@ -144,7 +144,8 @@ function indexOf(cues) {
   return index;
 }
 
-// Every cue showing at time t, in start order. Lines can overlap (an ASS
+// Every cue showing at time t, in start order (a cue ending at t is gone, so
+// back-to-back lines don't show together for a frame). Lines can overlap (an ASS
 // sign under the dialogue, two SRT speakers at once), so this doesn't stop
 // at the first match the way findCue does.
 export function activeCues(cues, t) {
@@ -163,8 +164,8 @@ export function activeCues(cues, t) {
   }
   const out = [];
   // Walk back while some earlier cue may still be showing.
-  for (let i = last; i >= 0 && maxEnd[i] >= t; i -= 1) {
-    if (sorted[i].end >= t) out.push(sorted[i]);
+  for (let i = last; i >= 0 && maxEnd[i] > t; i -= 1) {
+    if (sorted[i].end > t) out.push(sorted[i]);
   }
   return out.reverse();
 }

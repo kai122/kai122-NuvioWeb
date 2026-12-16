@@ -22,9 +22,15 @@ test("nothing shows before the first line, between lines or after the last", () 
   assert.deepEqual(activeCues([], 3), []);
 });
 
-test("a line shows from its start up to its end", () => {
+test("a line shows from its start until its end", () => {
   assert.deepEqual(activeCues([hello], 2), [hello]);
-  assert.deepEqual(activeCues([hello], 4), [hello]);
+  assert.deepEqual(activeCues([hello], 3.99), [hello]);
+  assert.deepEqual(activeCues([hello], 4), []);
+});
+
+test("back-to-back lines don't show together at the change", () => {
+  const next = { start: 4, end: 5, text: "Next" };
+  assert.deepEqual(activeCues([hello, next], 4), [next]);
 });
 
 test("findCue still finds a single line", () => {
