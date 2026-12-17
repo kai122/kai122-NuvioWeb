@@ -1664,6 +1664,16 @@ export function renderPlayer() {
     updateSession();
   }
 
+  // The internet went while playing a download: Next Episode offers the
+  // next downloaded one instead of one that would need streaming.
+  function onOffline() {
+    if (!offline || nextShown || !nextVideo || downloadFor(nextVideo.id)) return;
+    nextVideo = null;
+    offlineNext();
+    updateSession();
+  }
+  window.addEventListener("offline", onOffline);
+
   async function loadMeta() {
     if (!playback.metaId) {
       loadSkipSegments();
@@ -1862,14 +1872,21 @@ export function renderPlayer() {
       startPlayback(offlinePlayback(saved), { replace: true });
       return;
     }
-    // No internet and not downloaded: it can't play, so say so.
-    if (!meta || navigator.onLine === false) {
-      if (offline && navigator.onLine === false) {
-        toast("The next episode isn't downloaded.");
-        hideNextCard();
+    // No internet and not downloaded: go on to the next episode that is
+    // downloaded, or say there isn't one.
+    if (navigator.onLine === false) {
+      const later = nextDownloadedAfter(getDownload(playback.offlineId) || playback);
+      if (later) {
+        clearInterval(nextTimer);
+        save(true);
+        startPlayback(offlinePlayback(later), { replace: true });
+        return;
       }
+      toast("The next episode isn't downloaded.");
+      hideNextCard();
       return;
     }
+    if (!meta) return;
     clearInterval(nextTimer);
     save(true);
     const context = {
@@ -3072,6 +3089,7 @@ export function renderPlayer() {
       clearInterval(nativeWatch);
       cancelAnimationFrame(subFrame);
       window.removeEventListener("nuvio:pref", onPrefChange);
+      window.removeEventListener("offline", onOffline);
       try {
         localStorage.removeItem(LAST_PLAYER_KEY);
       } catch (_) {
