@@ -174,3 +174,46 @@ export function offlineSaveProblem(scope) {
 export function canSaveOffline(scope) {
   return !offlineSaveProblem(scope);
 }
+
+// --- Skip Intro times saved with a download ---------------------------------
+// Looked up online when the download starts, kept in the list, so Skip
+// Intro / Recap / Credits work with no internet. JSON has no Infinity, so
+// "to the end of the video" is kept as null.
+export function encodeSkip(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((s) => s && typeof s.kind === "string" && s.kind && Number.isFinite(s.start))
+    .map((s) => ({ kind: s.kind, start: s.start, end: Number.isFinite(s.end) ? s.end : null }));
+}
+
+export function decodeSkip(saved) {
+  return (Array.isArray(saved) ? saved : [])
+    .filter((s) => s && typeof s.kind === "string" && s.kind && typeof s.start === "number")
+    .map((s) => ({ kind: s.kind, start: s.start, end: s.end == null ? Infinity : Number(s.end) }))
+    .filter(
+      (s) =>
+        Number.isFinite(s.start) &&
+        s.start >= 0 &&
+        (s.end === Infinity || Number.isFinite(s.end)) &&
+        s.end > s.start
+    )
+    .sort((a, b) => a.start - b.start);
+}
+
+// Whether to look a download's skip times up (again): never looked, or
+// nothing found last time (no data yet, or no internet then) a while ago.
+export function needsSkipLookup(entry, now = Date.now(), retryMs = 6 * 60 * 60 * 1000) {
+  if (!entry || entry.status === "failed") return false;
+  if (!Array.isArray(entry.skip)) return true;
+  return !entry.skip.length && !(now - (entry.skipAt || 0) < retryMs);
+}
+
+// The episode's number counting from the show's first episode (specials
+// left out), as the anime skip lookup wants it. 0 when not found.
+export function absoluteEpisodeOf(videos, videoId) {
+  const episodes = (Array.isArray(videos) ? videos : [])
+    .filter((v) => v && v.id && Number(v.season) > 0)
+    .map((v) => ({ id: v.id, season: Number(v.season), episode: Number(v.episode ?? v.number) }))
+    .sort((a, b) => a.season - b.season || a.episode - b.episode);
+  const i = episodes.findIndex((v) => v.id === videoId);
+  return i >= 0 ? i + 1 : 0;
+}

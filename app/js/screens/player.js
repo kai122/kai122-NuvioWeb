@@ -47,7 +47,9 @@ import {
   downloadFor,
   nextDownloadedAfter,
   offlinePlayback,
-  openDownloadSheet
+  openDownloadSheet,
+  savedSkipTimes,
+  rememberSkipTimes
 } from "../downloads.js";
 import { canDownloadUrl } from "../downloadsCore.js";
 import { canCast } from "../castCore.js";
@@ -1662,6 +1664,16 @@ export function renderPlayer() {
     updateSession();
   }
 
+  // The internet went while playing a download: Next Episode offers the
+  // next downloaded one instead of one that would need streaming.
+  function onOffline() {
+    if (!offline || nextShown || !nextVideo || downloadFor(nextVideo.id)) return;
+    nextVideo = null;
+    offlineNext();
+    updateSession();
+  }
+  window.addEventListener("offline", onOffline);
+
   async function loadMeta() {
     if (!playback.metaId) {
       loadSkipSegments();
@@ -1685,6 +1697,12 @@ export function renderPlayer() {
       nextVideo = i >= 0 ? episodes[i + 1] || null : null;
       if (nextVideo && !isReleased(nextVideo)) nextVideo = null;
       absoluteEpisode = i >= 0 ? i + 1 : 0;
+      // A download with no internet: only offer an episode that's saved
+      // here too (the show's details can still be in memory from earlier).
+      if (offline && navigator.onLine === false && nextVideo && !downloadFor(nextVideo.id)) {
+        nextVideo = null;
+        offlineNext();
+      }
     }
     updateSession();
     if (video.readyState >= 1) showStatusNote();
@@ -1693,7 +1711,9 @@ export function renderPlayer() {
 
   // --- Skip intro / recap / credits ------------------------------------------------
   let absoluteEpisode = 0;
-  let skipSegments = [];
+  // A download carries its own times (saved when it was downloaded), so
+  // Skip Intro works at once, with or without internet.
+  let skipSegments = offline ? savedSkipTimes(playback.offlineId) : [];
   let shownSegment = null;
   const skippedAuto = new Set();
   const SKIP_LABELS = {
@@ -1713,8 +1733,19 @@ export function renderPlayer() {
 
   async function loadSkipSegments() {
     const forVideo = playback.videoId;
+    if (offline && navigator.onLine === false) return; // the saved times stand
     const list = await fetchSkipSegments(playback, { absoluteEpisode }).catch(() => []);
-    if (forVideo === playback.videoId) skipSegments = list;
+    if (forVideo !== playback.videoId) return;
+    if (!offline) {
+      skipSegments = list;
+      return;
+    }
+    // Online with a download: newer times replace the saved ones (and are
+    // kept for next time); a failed lookup leaves the saved ones in place.
+    if (list.length) {
+      skipSegments = list;
+      rememberSkipTimes(playback.offlineId, list);
+    }
   }
 
   function skipSegment(seg) {
@@ -1839,6 +1870,20 @@ export function renderPlayer() {
       clearInterval(nextTimer);
       save(true);
       startPlayback(offlinePlayback(saved), { replace: true });
+      return;
+    }
+    // No internet and not downloaded: go on to the next episode that is
+    // downloaded, or say there isn't one.
+    if (navigator.onLine === false) {
+      const later = nextDownloadedAfter(getDownload(playback.offlineId) || playback);
+      if (later) {
+        clearInterval(nextTimer);
+        save(true);
+        startPlayback(offlinePlayback(later), { replace: true });
+        return;
+      }
+      toast("The next episode isn't downloaded.");
+      hideNextCard();
       return;
     }
     if (!meta) return;
@@ -3044,6 +3089,7 @@ export function renderPlayer() {
       clearInterval(nativeWatch);
       cancelAnimationFrame(subFrame);
       window.removeEventListener("nuvio:pref", onPrefChange);
+      window.removeEventListener("offline", onOffline);
       try {
         localStorage.removeItem(LAST_PLAYER_KEY);
       } catch (_) {
