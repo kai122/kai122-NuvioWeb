@@ -17,6 +17,10 @@ import {
   sortDownloads,
   groupDownloads,
   groupProgress,
+  encodeSkip,
+  decodeSkip,
+  needsSkipLookup,
+  absoluteEpisodeOf,
   MIN_VIDEO_BYTES
 } from "../../app/js/downloadsCore.js";
 import { appFiles, withFiles } from "./sw-files.mjs";
@@ -207,4 +211,57 @@ test("says why downloads can't work on a device", async () => {
   assert.equal(offlineSaveProblem({ Worker() {}, navigator: { storage } }), "");
   assert.match(offlineSaveProblem({ navigator: { storage } }), /background downloads/);
   assert.match(offlineSaveProblem({ Worker() {}, navigator: {} }), /private file storage/);
+});
+
+test("skip times survive being saved in the downloads list", () => {
+  const found = [
+    { kind: "intro", start: 60, end: 150 },
+    { kind: "credits", start: 1300, end: Infinity }
+  ];
+  const stored = JSON.parse(JSON.stringify({ skip: encodeSkip(found) })).skip;
+  assert.deepEqual(stored[1], { kind: "credits", start: 1300, end: null });
+  assert.deepEqual(decodeSkip(stored), found);
+});
+
+test("damaged saved skip times are dropped, the rest kept in order", () => {
+  const saved = [
+    { kind: "credits", start: 1300, end: 1400 },
+    { kind: "intro", start: 0, end: 90 },
+    { kind: "recap", start: null, end: 30 },
+    { kind: "intro", start: 50, end: 40 },
+    { start: 5, end: 10 },
+    null,
+    "junk"
+  ];
+  assert.deepEqual(decodeSkip(saved), [
+    { kind: "intro", start: 0, end: 90 },
+    { kind: "credits", start: 1300, end: 1400 }
+  ]);
+  assert.deepEqual(decodeSkip(undefined), []);
+  assert.deepEqual(encodeSkip(null), []);
+});
+
+test("skip times are looked up once, and again later only if none were found", () => {
+  const hour = 60 * 60 * 1000;
+  const now = 100 * hour;
+  assert.equal(needsSkipLookup({ status: "done" }, now), true);
+  assert.equal(needsSkipLookup({ status: "queued" }, now), true);
+  assert.equal(needsSkipLookup({ status: "failed" }, now), false);
+  const found = { status: "done", skip: [{ kind: "intro", start: 1, end: 2 }], skipAt: 0 };
+  assert.equal(needsSkipLookup(found, now), false);
+  assert.equal(needsSkipLookup({ status: "done", skip: [], skipAt: now - hour }, now), false);
+  assert.equal(needsSkipLookup({ status: "done", skip: [], skipAt: now - 7 * hour }, now), true);
+});
+
+test("absolute episode number counts from the first episode, specials left out", () => {
+  const videos = [
+    { id: "s2e1", season: 2, episode: 1 },
+    { id: "s0e1", season: 0, episode: 1 },
+    { id: "s1e2", season: 1, number: 2 },
+    { id: "s1e1", season: 1, episode: 1 }
+  ];
+  assert.equal(absoluteEpisodeOf(videos, "s2e1"), 3);
+  assert.equal(absoluteEpisodeOf(videos, "s1e1"), 1);
+  assert.equal(absoluteEpisodeOf(videos, "s0e1"), 0);
+  assert.equal(absoluteEpisodeOf(undefined, "x"), 0);
 });

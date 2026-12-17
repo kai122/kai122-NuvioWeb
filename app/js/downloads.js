@@ -11,7 +11,9 @@
 //   when the download starts (and tried again later if none could be
 //   saved), plus the text subtitles built into an MKV, read out of the file
 //   once it has finished (subsWorker.js);
-// - posters and backgrounds: the service worker keeps a copy for offline.
+// - posters and backgrounds: the service worker keeps a copy for offline;
+// - Skip Intro / Recap / Credits times: looked up when the download starts
+//   (and again later if none were found), kept in the list.
 //
 // Downloads run in the background of the app: they keep going on any page of
 // Nuvio. iPadOS pauses a web app once you switch to another app or lock the
@@ -24,6 +26,7 @@ import { fetchStreams, fetchSubtitles, fetchMeta } from "./addons.js";
 import { isActionStream, choiceFor } from "./streamlist.js";
 import { relayed, DEFAULT_STREAM_RELAY } from "./remux.js";
 import { languageName, decodeSubtitleBytes } from "./subtitles.js";
+import { fetchSkipSegments } from "./services/skip.js";
 import {
   expectedBytes,
   formatBytes,
@@ -33,7 +36,11 @@ import {
   followingEpisodes,
   sortDownloads,
   canSaveOffline,
-  offlineSaveProblem
+  offlineSaveProblem,
+  encodeSkip,
+  decodeSkip,
+  needsSkipLookup,
+  absoluteEpisodeOf
 } from "./downloadsCore.js";
 
 const LIST_KEY = "nuvioTouch.downloads";
@@ -419,6 +426,76 @@ function saveExtras(entry) {
   save();
   saveArtwork(entry).catch(() => {});
   saveAddonSubtitles(entry);
+  saveSkipTimes(entry);
+}
+
+// --- Skip Intro times ------------------------------------------------------------
+// The player asks online services for when the intro, recap and credits
+// are. With no internet it can't, so each download keeps its own copy.
+const SKIP_RETRY_MS = 6 * 60 * 60 * 1000;
+const skipRunning = new Set();
+async function saveSkipTimes(entry) {
+  if (!pref("pb.skipIntro", true) || navigator.onLine === false) return;
+  if (skipRunning.has(entry.id)) return;
+  skipRunning.add(entry.id);
+  try {
+    let absoluteEpisode = 0;
+    if (entry.type === "series" && entry.metaId) {
+      const meta = await fetchMeta("series", entry.metaId).catch(() => null);
+      absoluteEpisode = absoluteEpisodeOf(meta?.videos, entry.videoId);
+    }
+    const found = await fetchSkipSegments(
+      {
+        type: entry.type,
+        metaId: entry.metaId,
+        videoId: entry.videoId,
+        season: entry.season,
+        episode: entry.episode
+      },
+      { absoluteEpisode }
+    ).catch(() => []);
+    const current = getDownload(entry.id);
+    if (!current) return;
+    // A failed lookup and "nothing known" look the same: keep any times
+    // found before, and try again later.
+    if (found.length || !Array.isArray(current.skip)) current.skip = encodeSkip(found);
+    current.skipAt = Date.now();
+    save();
+  } finally {
+    skipRunning.delete(entry.id);
+  }
+}
+
+// Downloads made before skip times were saved (or with none found yet)
+// get them now, one at a time, whenever the app is online.
+let skipCatchUp = null;
+function catchUpSkipTimes() {
+  if (skipCatchUp || navigator.onLine === false || !pref("pb.skipIntro", true)) return;
+  skipCatchUp = (async () => {
+    const now = Date.now();
+    for (const entry of list.filter((e) => needsSkipLookup(e, now, SKIP_RETRY_MS))) {
+      if (navigator.onLine === false) break;
+      await saveSkipTimes(entry).catch(() => {});
+    }
+  })().finally(() => {
+    skipCatchUp = null;
+  });
+}
+
+// The saved times for a download, in the player's form (end may be Infinity).
+export function savedSkipTimes(id) {
+  return decodeSkip(getDownload(id)?.skip);
+}
+
+// The player found times online while playing a download: keep them.
+export function rememberSkipTimes(id, found) {
+  const entry = getDownload(id);
+  if (!entry || !Array.isArray(found) || !found.length) return;
+  const next = encodeSkip(found);
+  if (JSON.stringify(next) === JSON.stringify(entry.skip)) return;
+  entry.skip = next;
+  entry.skipAt = Date.now();
+  save();
 }
 
 function wantedLanguages() {
@@ -850,9 +927,11 @@ resumeAfterLaunch();
 if (supported()) {
   setTimeout(pump, 2500);
   setTimeout(catchUpSubtitles, 6000);
+  setTimeout(catchUpSkipTimes, 8000);
   window.addEventListener("online", () => {
     for (const e of list) if (e.status === "queued") e.retryAt = 0;
     pump();
+    setTimeout(catchUpSkipTimes, 3000);
   });
   let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
