@@ -7,12 +7,41 @@
 // dropped) carries on from where it stopped, by asking the server for the
 // rest of the file only.
 //
-// Messages in:  { type: "start", id, urls: [direct, relayed?] }, { type: "stop" }
+// It also reads which video format the file holds as soon as its first
+// megabytes are in. A format this device can't play (`block`, e.g. AV1 on
+// most iPads) stops the download straight away, and the file is emptied, so
+// nothing is saved that won't play offline.
+//
+// Messages in:  { type: "start", id, urls: [direct, relayed?], block?: ["av1"] }, { type: "stop" }
 // Messages out: { type: "progress" | "done" | "stopped" | "error", id, ... }
-import { totalFromResponse, rangeStart, containerOf, MIN_VIDEO_BYTES } from "./downloadsCore.js";
+import {
+  totalFromResponse,
+  rangeStart,
+  containerOf,
+  videoCodecOf,
+  codecName,
+  MIN_VIDEO_BYTES
+} from "./downloadsCore.js";
 
 const PROGRESS_EVERY_MS = 400;
 const FLUSH_EVERY_BYTES = 32 * 1024 * 1024;
+// How much of the file to read to find its video format: the start (MKV's
+// track list, or an MP4 with its index first), and for an MP4 whose index
+// comes last, the end once it's all in.
+const HEAD_BYTES = 2 * 1024 * 1024;
+const TAIL_BYTES = 32 * 1024 * 1024;
+
+// The video format in the saved part of the file ("" when it doesn't say yet).
+function savedCodec(handle, size, { tail = false } = {}) {
+  const head = new Uint8Array(Math.min(size, HEAD_BYTES));
+  handle.read(head, { at: 0 });
+  const codec = videoCodecOf(head);
+  if (codec || !tail || containerOf(head) !== "mp4" || size <= head.length) return codec;
+  const length = Math.min(size - head.length, TAIL_BYTES);
+  const end = new Uint8Array(length);
+  handle.read(end, { at: size - length });
+  return videoCodecOf(end);
+}
 
 let controller = null;
 let current = null;
@@ -27,8 +56,20 @@ async function folder() {
 class DownloadError extends Error {
   constructor(kind, message) {
     super(message);
-    this.kind = kind; // "network" (try again later), "space", "link", "notvideo", "status", "storage"
+    this.kind = kind; // "network" (try again later), "space", "link", "notvideo", "status", "storage", "codec"
   }
+}
+
+function wontPlay(handle, codec) {
+  handle.truncate(0);
+  handle.flush();
+  return Object.assign(
+    new DownloadError(
+      "codec",
+      `This source's video is ${codecName(codec)}, which this device can't play.`
+    ),
+    { codec }
+  );
 }
 
 // Opens the link, from `offset` on. Tries each address in turn: the direct
@@ -74,7 +115,13 @@ async function open(urls, offset, signal) {
   throw lastError || new DownloadError("network", "Couldn't reach the source.");
 }
 
-async function run({ id, urls }) {
+function headOf(handle) {
+  const head = new Uint8Array(16);
+  handle.read(head, { at: 0 });
+  return head;
+}
+
+async function run({ id, urls, block = [] }) {
   controller = new AbortController();
   const { signal } = controller;
   current = id;
@@ -88,6 +135,19 @@ async function run({ id, urls }) {
       throw new DownloadError("storage", "This iPad's browser can't save files for the app.");
     }
     let offset = handle.getSize();
+    let codec = "";
+    let headChecked = false;
+    // Reads the format once the first megabytes are saved, and once more at
+    // the end (`final`) if they didn't say (an MP4 with its index last).
+    const check = (final = false) => {
+      if (!final) {
+        if (headChecked || offset < HEAD_BYTES) return;
+        headChecked = true;
+      } else if (codec) return;
+      codec = savedCodec(handle, offset, { tail: final });
+      if (codec && block.includes(codec)) throw wontPlay(handle, codec);
+    };
+    check();
     const opened = await open(urls, offset, signal);
     let { response } = opened;
     let total = 0;
@@ -101,12 +161,16 @@ async function run({ id, urls }) {
           response.body?.cancel().catch(() => {});
           handle.truncate(0);
           offset = 0;
+          codec = "";
+          headChecked = false;
           ({ response } = await open(urls, 0, signal));
         }
       } else if (offset > 0) {
         // No resume support: the whole file is coming again.
         handle.truncate(0);
         offset = 0;
+        codec = "";
+        headChecked = false;
       }
       total = totalFromResponse(
         response.status,
@@ -143,6 +207,14 @@ async function run({ id, urls }) {
         }
         offset += value.byteLength;
         sinceFlush += value.byteLength;
+        if (!headChecked && offset >= HEAD_BYTES) {
+          try {
+            check();
+          } catch (error) {
+            reader.cancel().catch(() => {});
+            throw error;
+          }
+        }
         if (sinceFlush >= FLUSH_EVERY_BYTES) {
           handle.flush();
           sinceFlush = 0;
@@ -163,11 +235,18 @@ async function run({ id, urls }) {
         "status",
         "This source sent a short message clip, not the video. Try again later or pick another source."
       );
-    const head = new Uint8Array(16);
-    handle.read(head, { at: 0 });
+    offset = total;
+    check(true);
+    const head = headOf(handle);
     handle.close();
     handle = null;
-    send({ type: "done", id, total, container: containerOf(head) });
+    send({
+      type: "done",
+      id,
+      total,
+      container: containerOf(head),
+      codec
+    });
   } catch (error) {
     if (handle) {
       try {
@@ -185,6 +264,7 @@ async function run({ id, urls }) {
         type: "error",
         id,
         kind: error?.kind || "network",
+        codec: error?.codec || "",
         message:
           error instanceof DownloadError
             ? error.message

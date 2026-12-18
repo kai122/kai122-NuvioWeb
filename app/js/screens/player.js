@@ -48,6 +48,7 @@ import {
   nextDownloadedAfter,
   offlinePlayback,
   openDownloadSheet,
+  replaceDownload,
   savedSkipTimes,
   rememberSkipTimes
 } from "../downloads.js";
@@ -2716,11 +2717,29 @@ export function renderPlayer() {
         h(
           "div.player-error-text",
           {},
-          `${reason || "Safari can't play this file."} Back online, you can download it again from another source.`
+          `${reason || "Safari can't play this file."} Nuvio can delete it and download a version that plays (the smallest 1080p one) as soon as you're online.`
         ),
         h(
           "div.player-error-actions",
           {},
+          getDownload(playback.offlineId)
+            ? h(
+                "button.pill-button",
+                {
+                  type: "button",
+                  onclick: () => {
+                    if (replaceDownload(playback.offlineId))
+                      toast(
+                        navigator.onLine === false
+                          ? "It will download again when you're online."
+                          : "Downloading a version that plays. It's in Downloads."
+                      );
+                    back();
+                  }
+                },
+                "Download a version that plays"
+              )
+            : null,
           h("button.pill-button.is-ghost", { type: "button", onclick: () => back() }, "Close")
         )
       );

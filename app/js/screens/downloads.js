@@ -20,7 +20,11 @@ import {
   statusText,
   progressRatio,
   formatBytes,
-  refreshDownloadSubtitles
+  refreshDownloadSubtitles,
+  replaceDownload,
+  replaceUnplayable,
+  unplayableDownloads,
+  checkSavedFormats
 } from "../downloads.js";
 import { groupDownloads, groupProgress } from "../downloadsCore.js";
 
@@ -341,12 +345,23 @@ function episodeRow(entry) {
   let shownStatus = "";
   const updateAll = (next) => {
     update(next);
-    if (shownStatus === entry.status) return;
-    shownStatus = entry.status;
+    const buttonsKey = `${entry.status}:${entry.unplayable || ""}`;
+    if (shownStatus === buttonsKey) return;
+    shownStatus = buttonsKey;
     const done = entry.status === "done";
     fillActions(
       actions,
-      done ? actionButton("play", "Play", () => play(entry), ".is-primary") : null,
+      done && entry.unplayable
+        ? actionButton(
+            "refresh",
+            "Download a version that plays",
+            () => replaceOne(entry),
+            ".is-primary"
+          )
+        : null,
+      done && !entry.unplayable
+        ? actionButton("play", "Play", () => play(entry), ".is-primary")
+        : null,
       done ? actionButton("cc", "Subtitles", () => openSubtitlesSheet(entry)) : null,
       isRunning(entry) ? actionButton("pause", "Pause", () => pauseDownload(entry.id)) : null,
       entry.status === "paused" || entry.status === "failed"
@@ -357,6 +372,49 @@ function episodeRow(entry) {
   };
   updateAll(entry);
   return { el: rowEl, update: updateAll };
+}
+
+function replaceOne(entry) {
+  if (!replaceDownload(entry.id)) return;
+  toast(
+    navigator.onLine === false
+      ? "It will download a version that plays when you're online."
+      : "Downloading a version that plays."
+  );
+}
+
+// Downloads in a format this device can't play: a note, and one tap to swap
+// them all for versions that play.
+function unplayableNote() {
+  const bad = unplayableDownloads();
+  if (!bad.length) return null;
+  const kinds = [...new Set(bad.map((e) => e.unplayable.toUpperCase()))].join(" and ");
+  return h(
+    "div.downloads-note.is-warning",
+    {},
+    h(
+      "p",
+      {},
+      `${bad.length} download${bad.length === 1 ? " is" : "s are"} ${kinds} video, which this device can't play. Nuvio can delete ${bad.length === 1 ? "it" : "them"} and download the smallest 1080p version that plays instead.`
+    ),
+    h(
+      "button.pill-button",
+      {
+        type: "button",
+        onclick: () => {
+          const count = replaceUnplayable();
+          if (count)
+            toast(
+              navigator.onLine === false
+                ? "They'll download again when you're online."
+                : `Downloading ${count} version${count === 1 ? "" : "s"} that play.`
+            );
+        }
+      },
+      icon("refresh", 18),
+      bad.length === 1 ? "Replace it" : `Replace all ${bad.length}`
+    )
+  );
 }
 
 function fillActions(el, ...children) {
@@ -404,7 +462,7 @@ function groupPage(key) {
       }
       return;
     }
-    const nextShape = group.items.map((e) => e.id).join("|");
+    const nextShape = group.items.map((e) => `${e.id}:${e.unplayable || ""}`).join("|");
     title.textContent = group.name;
     const progress = groupProgress(group.items);
     const size = group.items.reduce((sum, e) => sum + sizeOf(e), 0);
@@ -419,7 +477,7 @@ function groupPage(key) {
     if (size) parts.push(`${formatBytes(size)} on this device`);
     if (progress.downloading) parts.push(`downloading ${Math.floor(progress.ratio * 100)}%`);
     line.textContent = parts.join(" · ");
-    const firstReady = group.items.find((e) => e.status === "done");
+    const firstReady = group.items.find((e) => e.status === "done" && !e.unplayable);
     const pausable = group.items.filter(isRunning);
     const resumable = group.items.filter((e) => e.status === "paused" || e.status === "failed");
     const buttonsKey = [
@@ -549,6 +607,7 @@ function listPage() {
     const running = items.some(isRunning);
     fill(
       notes,
+      unplayableNote(),
       !downloadsSupported()
         ? h("p.downloads-note", {}, `Can't download on this device: ${downloadsProblem()}.`)
         : null,
@@ -637,6 +696,8 @@ export function renderDownloads(params = []) {
     onShow() {
       page.draw();
       page.drawStorage?.();
+      // Older downloads: find any that won't play here (redraws if so).
+      checkSavedFormats();
     },
     destroy() {
       window.removeEventListener("nuvio:downloads", onAnyChange);

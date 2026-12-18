@@ -8,18 +8,24 @@ import { toast } from "./sheet.js";
 import { isTvMode } from "./tvCore.js";
 import { tvOrder } from "./playbackCore.js";
 import { emptyStreamsMessage, rankSources, targetResolution } from "./sourceRank.js";
+import { codecHint, deviceUnplayableCodecs } from "./downloadsCore.js";
 
 // Sources (items with a .stream) in the order this device should show and
 // try them: its resolution first (1080p on the iPad, 4K on the TV, unless
 // changed in Settings), smaller well-seeded files first within it, and on
-// the TV, Dolby Vision and AV1 last. Returns a new list.
+// the TV, Dolby Vision and AV1 last; elsewhere, formats this device can't
+// play (AV1 on most iPads) last. Returns a new list.
 export function orderSources(list) {
   const tv = isTvMode();
   const ranked = rankSources(list, {
     target: targetResolution(pref("device.streamRes", "auto"), tv),
     preferSmall: pref("device.preferSmall", true)
   });
-  return tv ? tvOrder(ranked) : [...ranked];
+  if (tv) return tvOrder(ranked);
+  const blocked = deviceUnplayableCodecs();
+  if (!blocked.length) return [...ranked];
+  const wontPlay = (item) => blocked.includes(codecHint(item.stream));
+  return [...ranked.filter((item) => !wontPlay(item)), ...ranked.filter(wontPlay)];
 }
 
 export function streamLines(stream) {
@@ -252,7 +258,13 @@ export function createStreamList(
             icon("tv", 20)
           )
         : null,
-      playUrl && !isAction && onDownload && !/m3u8|\/hls\//i.test(playUrl)
+      // No download button on a format this device can't play: it wouldn't
+      // play offline.
+      playUrl &&
+        !isAction &&
+        onDownload &&
+        !/m3u8|\/hls\//i.test(playUrl) &&
+        !deviceUnplayableCodecs().includes(codecHint(stream))
         ? h(
             "button.stream-more.stream-download",
             {

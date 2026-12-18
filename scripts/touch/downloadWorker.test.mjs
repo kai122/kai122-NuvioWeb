@@ -56,14 +56,14 @@ globalThis.self = {
 };
 await import("../../app/js/downloadWorker.js");
 
-function download(id, urls) {
+function download(id, urls, block = []) {
   return new Promise((resolve) => {
     const progress = [];
     onPost = (message) => {
       if (message.type === "progress") progress.push(message);
       else resolve({ ...message, progress });
     };
-    listeners.forEach((fn) => fn({ data: { type: "start", id, urls } }));
+    listeners.forEach((fn) => fn({ data: { type: "start", id, urls, block } }));
   });
 }
 
@@ -72,6 +72,24 @@ const SIZE = 26 * 1024 * 1024;
 const video = new Uint8Array(SIZE);
 video.set([0x1a, 0x45, 0xdf, 0xa3]);
 for (let i = 4; i < SIZE; i += 4096) video[i] = i % 251;
+
+// An MKV whose track list says its video is `codec` (e.g. "V_AV1").
+const vint = (n) => (n < 127 ? [0x80 | n] : [0x40 | (n >> 8), n & 0xff]);
+const el = (id, payload) => [...id, ...vint(payload.length), ...payload];
+const ascii = (t) => [...Buffer.from(t)];
+function mkvWith(codec) {
+  const header = el([0x1a, 0x45, 0xdf, 0xa3], el([0x42, 0x82], ascii("matroska")));
+  const tracks = el(
+    [0x16, 0x54, 0xae, 0x6b],
+    el([0xae], [...el([0x83], [1]), ...el([0x86], ascii(codec))])
+  );
+  const segment = [0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+  const file = new Uint8Array(SIZE);
+  file.set([...header, ...segment, ...tracks]);
+  return file;
+}
+const av1Video = mkvWith("V_AV1");
+const avcVideo = mkvWith("V_MPEG4/ISO/AVC");
 
 let options = {};
 const server = http.createServer((req, res) => {
@@ -92,7 +110,12 @@ const server = http.createServer((req, res) => {
   }
   const range = /bytes=(\d+)-/.exec(req.headers.range || "");
   const start = range && !options.noRanges ? Number(range[1]) : 0;
-  const body = video.subarray(start);
+  const source = req.url.startsWith("/av1")
+    ? av1Video
+    : req.url.startsWith("/avc")
+      ? avcVideo
+      : video;
+  const body = source.subarray(start);
   const headers = { "Content-Type": "video/x-matroska", "Content-Length": body.length };
   if (start) headers["Content-Range"] = `bytes ${start}-${SIZE - 1}/${SIZE}`;
   res.writeHead(start ? 206 : 200, headers);
@@ -154,4 +177,26 @@ test("web pages, dead links and status clips are refused", async () => {
   assert.equal(gone.kind, "link");
   const clip = await download("g", [`${base}/clip`]);
   assert.equal(clip.kind, "status");
+});
+
+test("a format this device can't play is stopped early and nothing is kept", async () => {
+  options = {};
+  const result = await download("av", [`${base}/av1.mkv`], ["av1"]);
+  assert.equal(result.type, "error");
+  assert.equal(result.kind, "codec");
+  assert.equal(result.codec, "av1");
+  assert.match(result.message, /AV1/);
+  assert.equal(files.get("av.video").length, 0);
+  // It stopped after the first few megabytes, not at the end.
+  assert.ok(result.progress.every((p) => p.received < 8 * 1024 * 1024));
+});
+
+test("a playable format downloads, and the done message names it", async () => {
+  options = {};
+  const result = await download("avc", [`${base}/avc.mkv`], ["av1"]);
+  assert.equal(result.type, "done");
+  assert.equal(result.codec, "avc");
+  const av1 = await download("av1ok", [`${base}/av1.mkv`], []);
+  assert.equal(av1.type, "done");
+  assert.equal(av1.codec, "av1");
 });

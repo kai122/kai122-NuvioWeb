@@ -19,7 +19,7 @@
 // Nuvio. iPadOS pauses a web app once you switch to another app or lock the
 // screen, so then they stop, and carry on from where they got to as soon as
 // Nuvio is back on screen.
-import { h, icon, safeHttpUrl } from "./dom.js";
+import { h, icon, safeHttpUrl, fill } from "./dom.js";
 import { openSheet, toast } from "./sheet.js";
 import { pref } from "./prefs.js";
 import { fetchStreams, fetchSubtitles, fetchMeta } from "./addons.js";
@@ -40,7 +40,14 @@ import {
   encodeSkip,
   decodeSkip,
   needsSkipLookup,
-  absoluteEpisodeOf
+  absoluteEpisodeOf,
+  codecHint,
+  codecName,
+  videoCodecOf,
+  containerOf,
+  deviceUnplayableCodecs,
+  rankForDownload,
+  downloadCandidates
 } from "./downloadsCore.js";
 
 const LIST_KEY = "nuvioTouch.downloads";
@@ -56,6 +63,14 @@ const supported = () => canSaveOffline(globalThis);
 export const downloadsSupported = supported;
 export const downloadsProblem = () => offlineSaveProblem(globalThis);
 const cantSave = (why) => `Can't download on this device: ${why}.`;
+
+// Video formats this device can't play: never downloaded.
+const blocked = () => deviceUnplayableCodecs();
+// The format a source's listing names, when this device can't play it.
+export function unplayableHint(stream) {
+  const codec = codecHint(stream);
+  return codec && blocked().includes(codec) ? codec : "";
+}
 
 // --- The list -------------------------------------------------------------------
 let list = load();
@@ -262,6 +277,8 @@ function onWorkerMessage(message) {
         received: message.total,
         total: message.total,
         container: message.container || entry.container || "",
+        videoCodec: message.codec || "",
+        unplayable: message.codec && blocked().includes(message.codec) ? message.codec : "",
         finishedAt: Date.now(),
         error: "",
         retryAt: 0
@@ -279,11 +296,18 @@ function onWorkerMessage(message) {
         entry.status = "queued";
         entry.retryAt = Date.now() + Math.min(60000, 4000 * entry.quietRetries);
         entry.error = navigator.onLine === false ? "Waiting for internet…" : "Reconnecting…";
+      } else if (message.kind === "codec") {
+        // A format this device can't play: the file was emptied. Find
+        // another version of the same episode straight away.
+        findAnotherSource(entry, message.codec);
       } else {
         Object.assign(entry, { status: "failed", error: message.message, errorKind: message.kind });
         if (message.kind === "link" || message.kind === "status" || message.kind === "notvideo") {
           // A queued episode can try a different source next time.
-          if (entry.autoPicked) entry.url = "";
+          if (entry.autoPicked) {
+            avoidSource(entry);
+            entry.url = "";
+          }
         }
       }
     }
@@ -292,6 +316,66 @@ function onWorkerMessage(message) {
   if (reason === "delete" && message.id) deleteFiles(message.id);
   pump();
 }
+
+// Remembers that this episode's current source is no good, so the next
+// pick skips it (and its release group, which has the same problem).
+function avoidSource(entry, { group = false } = {}) {
+  if (entry.url) entry.avoid = [...new Set([...(entry.avoid || []), entry.url])].slice(-20);
+  if (group && entry.bingeGroup)
+    entry.avoidGroups = [...new Set([...(entry.avoidGroups || []), entry.bingeGroup])];
+}
+
+const MAX_CODEC_SKIPS = 6;
+function findAnotherSource(entry, codec) {
+  const group = entry.bingeGroup;
+  const why = `${codecName(codec)} video won't play on this ${deviceWord()}`;
+  avoidSource(entry, { group: true });
+  entry.codecSkips = (entry.codecSkips || 0) + 1;
+  if (entry.codecSkips > MAX_CODEC_SKIPS) {
+    Object.assign(entry, {
+      status: "failed",
+      error: `${why}, and no other version was found. Try again later.`,
+      errorKind: "codec",
+      received: 0,
+      total: 0
+    });
+    return;
+  }
+  resetForNewSource(entry, `${why}. Finding a version that plays…`);
+  // Episodes queued from the same release group would get the same format.
+  if (group) {
+    for (const other of list) {
+      if (other === entry || other.bingeGroup !== group || other.status === "done") continue;
+      if (other.id === active || other.received > 0) continue;
+      avoidSource(other, { group: true });
+      Object.assign(other, { url: "", autoPicked: true });
+    }
+  }
+  toast(`${why}. Nuvio is downloading another version instead.`);
+}
+
+function resetForNewSource(entry, error = "") {
+  Object.assign(entry, {
+    url: "",
+    autoPicked: true,
+    status: "queued",
+    received: 0,
+    total: 0,
+    expected: 0,
+    retryAt: 0,
+    quietRetries: 0,
+    error,
+    errorKind: "",
+    container: "",
+    videoCodec: "",
+    unplayable: "",
+    finishedAt: 0
+  });
+  delete entry.builtInSubs;
+  delete entry.pictureSubs;
+}
+
+const deviceWord = () => (/iPhone/i.test(navigator.userAgent || "") ? "iPhone" : "iPad");
 
 function label(entry) {
   return entry.season != null && entry.season !== ""
@@ -348,7 +432,9 @@ async function pump() {
       } else {
         Object.assign(entry, {
           status: "failed",
-          error: "No source that can be downloaded was found for this episode."
+          error: result?.any
+            ? `No source that plays on this ${deviceWord()} was found for this episode.`
+            : "No source that can be downloaded was found for this episode."
         });
       }
       changed();
@@ -369,7 +455,8 @@ function start(entry) {
   getWorker().postMessage({
     type: "start",
     id: entry.id,
-    urls: [entry.url, streamRelayUrl(entry.url)].filter(Boolean)
+    urls: [entry.url, streamRelayUrl(entry.url)].filter(Boolean),
+    block: blocked()
   });
 }
 
@@ -395,29 +482,28 @@ function restartIfStuck(limit) {
   pump();
 }
 
-// Source for an episode queued without one: the same release group as the
-// episode it was queued from, then the same add-on, then the first one.
+// Source for an episode queued without one: the smallest 1080p file that
+// plays on this device (see rankForDownload), the episode's own release
+// group first among files of the same size. Skips sources already turned
+// down for this episode and formats this device can't play.
 async function pickSource(entry) {
   const groups = [];
   await fetchStreams(entry.type, entry.videoId, (g) => groups.push(g)).catch(() => {});
-  const candidates = groups
-    .sort(
-      (a, b) =>
-        (a.addon.manifest?.name === entry.addonName ? 0 : 1) -
-        (b.addon.manifest?.name === entry.addonName ? 0 : 1)
-    )
-    .flatMap((g) => g.streams.map((stream) => ({ stream, addon: g.addon })))
+  const all = groups
+    .flatMap((g) => (g.streams || []).map((stream) => ({ stream, addon: g.addon })))
     .filter(
       ({ stream }) =>
         safeHttpUrl(stream.url) && !isActionStream(stream) && canDownloadUrl(stream.url)
     );
-  const pick =
-    (entry.bingeGroup &&
-      candidates.find((c) => c.stream.behaviorHints?.bingeGroup === entry.bingeGroup)) ||
-    candidates[0];
+  const candidates = downloadCandidates(all, {
+    blocked: blocked(),
+    avoid: entry.avoid || [],
+    avoidGroups: entry.avoidGroups || []
+  });
+  const pick = rankForDownload(candidates, { bingeGroup: entry.bingeGroup })[0];
   // Every add-on failed to answer: most likely no internet right now.
   const offline = !groups.length || groups.every((g) => g.error);
-  return { choice: pick ? choiceFor(pick) : null, offline };
+  return { choice: pick ? choiceFor(pick) : null, offline, any: all.length };
 }
 
 // Subtitles in your languages, and the artwork, saved for offline.
@@ -730,6 +816,11 @@ export function queueDownload(context, choice) {
     toast("This source is a live stream playlist and can't be downloaded. Pick another.");
     return null;
   }
+  const codec = choice?.stream ? unplayableHint(choice.stream) : "";
+  if (codec) {
+    toast(`This source is ${codecName(codec)} video, which won't play on this ${deviceWord()}.`);
+    return null;
+  }
   const existing = anyFor(context.videoId);
   if (existing) {
     if (existing.status === "failed" || existing.status === "paused") resumeDownload(existing.id);
@@ -773,6 +864,77 @@ export function removeDownload(id) {
     worker?.postMessage({ type: "stop" }); // files go once the worker lets go
   } else {
     deleteFiles(id);
+  }
+}
+
+// A finished download that won't play here (or any that should be swapped):
+// its file is deleted and it downloads again from another source, the
+// smallest 1080p one that plays, as soon as the app is online. Subtitles
+// from add-ons and Skip Intro times are kept.
+export function replaceDownload(id) {
+  const entry = getDownload(id);
+  if (!entry || active === id) return false;
+  avoidSource(entry, { group: !!entry.unplayable });
+  entry.codecSkips = 0;
+  resetForNewSource(
+    entry,
+    navigator.onLine === false ? "Waiting for internet to download a version that plays…" : ""
+  );
+  deleteVideoFile(id);
+  changed();
+  pump();
+  return true;
+}
+
+// Every finished download that won't play on this device, replaced at once.
+export function replaceUnplayable() {
+  const bad = list.filter((e) => e.status === "done" && e.unplayable);
+  bad.forEach((e) => replaceDownload(e.id));
+  return bad.length;
+}
+
+export function unplayableDownloads() {
+  return list.filter((e) => e.status === "done" && e.unplayable);
+}
+
+// Downloads saved before formats were checked: read each file's start (and
+// an MP4's end) once to see which video format it holds.
+const HEAD_BYTES = 2 * 1024 * 1024;
+const TAIL_BYTES = 32 * 1024 * 1024;
+let checking = null;
+export function checkSavedFormats() {
+  if (checking) return checking;
+  checking = (async () => {
+    let touched = false;
+    for (const entry of list.filter((e) => e.status === "done" && e.videoCodec === undefined)) {
+      try {
+        const file = await downloadedFile(entry.id);
+        const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
+        let codec = videoCodecOf(head);
+        if (!codec && containerOf(head) === "mp4" && file.size > HEAD_BYTES) {
+          const from = Math.max(HEAD_BYTES, file.size - TAIL_BYTES);
+          codec = videoCodecOf(new Uint8Array(await file.slice(from).arrayBuffer()));
+        }
+        const current = getDownload(entry.id);
+        if (!current || current.status !== "done") continue;
+        current.videoCodec = codec;
+        current.unplayable = codec && blocked().includes(codec) ? codec : "";
+        touched = true;
+      } catch (_) {
+        /* file missing or unreadable: leave it */
+      }
+    }
+    if (touched) changed();
+  })().finally(() => (checking = null));
+  return checking;
+}
+
+async function deleteVideoFile(id) {
+  try {
+    const dir = await folder();
+    await dir.removeEntry(`${id}.video`);
+  } catch (_) {
+    /* already gone */
   }
 }
 
@@ -821,22 +983,67 @@ export async function openDownloadSheet(context, choice) {
   }
   const existing = anyFor(context.videoId);
   if (existing?.status === "done") {
-    toast("Already downloaded. It's in Downloads.");
+    if (existing.unplayable && replaceDownload(existing.id)) {
+      toast(
+        `The saved copy is ${codecName(existing.unplayable)} video, which won't play here. Downloading a version that does.`
+      );
+    } else toast("Already downloaded. It's in Downloads.");
     return;
   }
-  const size = expectedBytes(choice.stream);
-  const info = await storageInfo();
-  const sizeLine = [
-    size ? `About ${formatBytes(size)}` : "",
-    info.quota ? `${formatBytes(info.free)} free for Nuvio` : ""
-  ]
-    .filter(Boolean)
-    .join(" · ");
   const isEpisode = context.season != null && context.season !== "" && context.type === "series";
-  const confirm = (count) => {
+  const tapped = choice?.url ? choice : null;
+  const tappedBad = tapped?.stream ? unplayableHint(tapped.stream) : "";
+  const body = h(
+    "div.form",
+    {},
+    h("p.form-hint", {}, `Finding the smallest 1080p version that plays on this ${deviceWord()}…`)
+  );
+  const sheet = openSheet({
+    title: isEpisode
+      ? `Download S${context.season} E${context.episode}`
+      : `Download ${context.name || ""}`.trim(),
+    content: body
+  });
+  const [found, info] = await Promise.all([
+    pickSource({
+      type: context.type,
+      videoId: context.videoId,
+      bingeGroup: tapped?.bingeGroup || context.bingeGroup || ""
+    }).catch(() => null),
+    storageInfo()
+  ]);
+  // The smallest 1080p version that plays; the tapped source when the
+  // add-ons can't be asked again (and it plays).
+  const pick = found?.choice || (tapped && !tappedBad ? tapped : null);
+  if (!pick) {
+    fill(
+      body,
+      h(
+        "p.form-hint",
+        {},
+        tappedBad
+          ? `This source is ${codecName(tappedBad)} video, which won't play on this ${deviceWord()}, and no other version was found. Try again later.`
+          : "No source that can be downloaded was found for this."
+      ),
+      h(
+        "div.form-actions",
+        {},
+        h("button.pill-button", { type: "button", onclick: () => sheet.close() }, "Close")
+      )
+    );
+    return;
+  }
+  const sizeText = (c) => {
+    const bytes = expectedBytes(c.stream);
+    return bytes ? formatBytes(bytes) : "";
+  };
+  const pickSize = sizeText(pick);
+  const confirm = (count, use = pick) => {
     sheet.close();
-    const first = queueDownload(context, choice);
+    const first = queueDownload(context, use);
     if (!first) return;
+    // Picked by Nuvio: if its link fails, the next try picks again.
+    if (use === found?.choice && first.url === use.url) first.autoPicked = true;
     if (count) queueFollowing(context, first, count);
     toast("Downloading. Carry on using Nuvio while it saves.");
   };
@@ -850,29 +1057,48 @@ export async function openDownloadSheet(context, choice) {
   const options = isEpisode
     ? [
         option("Just this episode", "", () => confirm(0)),
-        option("This and the next 2", "Same source when there is one", () => confirm(2)),
-        option("This and the next 5", "Same source when there is one", () => confirm(5)),
-        option(`Rest of season ${context.season}`, "Same source when there is one", () =>
-          confirm("season")
-        )
+        option("This and the next 2", "", () => confirm(2)),
+        option("This and the next 5", "", () => confirm(5)),
+        option(`Rest of season ${context.season}`, "", () => confirm("season"))
       ]
     : [option("Download", "", () => confirm(0))];
-  const sheet = openSheet({
-    title: isEpisode
-      ? `Download S${context.season} E${context.episode}`
-      : `Download ${context.name || ""}`.trim(),
-    content: h(
-      "div.form",
-      {},
-      sizeLine ? h("p.form-hint", {}, sizeLine) : null,
-      h("div.option-list", {}, options),
-      h(
-        "p.form-hint",
-        {},
-        "Downloads run while Nuvio is open on screen, and carry on where they stopped if you leave."
+  // The source you tapped, when it plays here and isn't the one picked.
+  if (tapped && !tappedBad && tapped.url !== pick.url) {
+    const size = sizeText(tapped);
+    options.push(
+      option("Use the source I picked instead", size ? `About ${size}` : "", () =>
+        confirm(0, tapped)
       )
+    );
+  }
+  fill(
+    body,
+    tappedBad
+      ? h(
+          "p.form-hint",
+          {},
+          `The source you picked is ${codecName(tappedBad)} video, which won't play on this ${deviceWord()}, so Nuvio picked one that does.`
+        )
+      : null,
+    h(
+      "p.form-hint",
+      {},
+      [
+        `Smallest 1080p version that plays here${pickSize ? `: about ${pickSize}` : ""}`,
+        info.quota ? `${formatBytes(info.free)} free for Nuvio` : ""
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    ),
+    h("div.option-list", {}, options),
+    h(
+      "p.form-hint",
+      {},
+      isEpisode
+        ? "The next episodes also get the smallest 1080p version that plays. Downloads run while Nuvio is open on screen, and carry on where they stopped if you leave."
+        : "Downloads run while Nuvio is open on screen, and carry on where they stopped if you leave."
     )
-  });
+  );
 }
 
 async function queueFollowing(context, first, count) {
@@ -926,6 +1152,7 @@ function resumeAfterLaunch() {
 resumeAfterLaunch();
 if (supported()) {
   setTimeout(pump, 2500);
+  setTimeout(checkSavedFormats, 3000);
   setTimeout(catchUpSubtitles, 6000);
   setTimeout(catchUpSkipTimes, 8000);
   window.addEventListener("online", () => {
@@ -964,7 +1191,9 @@ export function statusText(entry) {
   const got = entry.received || 0;
   switch (entry.status) {
     case "done":
-      return `Ready to watch · ${formatBytes(entry.total || got)}`;
+      return entry.unplayable
+        ? `Won't play on this ${deviceWord()} (${codecName(entry.unplayable)} video) · ${formatBytes(entry.total || got)}`
+        : `Ready to watch · ${formatBytes(entry.total || got)}`;
     case "downloading":
       return total
         ? `${formatBytes(got)} of ${formatBytes(total)} · ${Math.floor((got / total) * 100)}%`
