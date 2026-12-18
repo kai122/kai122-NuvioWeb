@@ -68,3 +68,56 @@ export function canRouteAudio(src, pageOrigin) {
     return false;
   }
 }
+
+// --- Boost quiet audio (Settings > Playback > Audio) -------------------------
+// Movies are mixed much quieter than TV shows and other apps, and 5.1 movie
+// sound loses even more when a browser folds it down to two speakers (the
+// centre channel, where the dialogue is, gets turned down). The boost puts
+// the sound through the app's own Web Audio chain instead:
+// 1. fold 5.1 to stereo with the dialogue at full level,
+// 2. lift it (preGain), then a compressor raises quiet parts and holds loud
+//    ones down (Web Audio adds its own make-up gain, about +9.6 dB here),
+// 3. a limiter last, so explosions can't clip.
+// "Auto" means strong on the TV (its remote's volume is the only control)
+// and off elsewhere (the iPad keeps playing exactly as before).
+export const BOOST_LEVELS = {
+  light: { name: "light", preGain: 1, center: 1, surround: 0.71 },
+  strong: { name: "strong", preGain: 2, center: 1, surround: 0.71 }
+};
+export const BOOST_COMPRESSOR = { threshold: -24, knee: 12, ratio: 3, attack: 0.01, release: 0.25 };
+export const BOOST_LIMITER = { threshold: -2, knee: 0, ratio: 20, attack: 0.002, release: 0.1 };
+
+export function boostLevel(setting, tv) {
+  const value = String(setting || "auto");
+  if (value === "auto") return tv ? BOOST_LEVELS.strong : null;
+  return BOOST_LEVELS[value] || null;
+}
+
+// Stereo from the six 5.1 channels, in Web Audio's order: L, R, C, LFE, SL,
+// SR. Stereo sources only have L and R, so they pass through unchanged; a
+// mono source arrives as C and goes to both sides. The LFE (rumble) channel
+// is left out, as in every standard fold-down.
+export function downmixMatrix(level) {
+  const c = level?.center ?? 1;
+  const s = level?.surround ?? 0.71;
+  return [
+    [1, 0, c, 0, s, 0],
+    [0, 1, c, 0, 0, s]
+  ];
+}
+
+// If Web Audio gives nothing but silence on a device (some TV browsers play
+// the sound in hardware the page can't reach), the boost would leave the
+// video mute. After this many seconds of playing with not one sound sample,
+// the player is reopened without it.
+export const SILENT_AFTER_S = 8;
+// Two silent starts in a row (not one movie that opens quietly) and the boost
+// stays off on this device.
+export const SILENT_STARTS_TO_GIVE_UP = 2;
+
+// One check per second while the boost is on: "ok" once any sound came
+// through, "silent" after SILENT_AFTER_S seconds of playing with none.
+export function silenceVerdict({ heardSound, playedSeconds }) {
+  if (heardSound) return "ok";
+  return playedSeconds >= SILENT_AFTER_S ? "silent" : "wait";
+}

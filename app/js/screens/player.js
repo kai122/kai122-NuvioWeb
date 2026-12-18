@@ -75,6 +75,7 @@ import {
   dimOpacity,
   levelPercent,
   canRouteAudio,
+  boostLevel,
   MIN_BRIGHTNESS
 } from "../levelsCore.js";
 import { createVolume, suspendAudio } from "../levelsAudio.js";
@@ -178,7 +179,18 @@ export function renderPlayer() {
     h("div.player-level-bar", {}, levelFill),
     levelText
   );
-  const volume = createVolume(video, keptVolume);
+  // On the TV the remote's own volume buttons set the sound, so the player
+  // stays at full volume there (a swipe kept from the pointer never lowers
+  // it). "Boost quiet audio" is on by default on the TV (see levelsCore.js).
+  const volume = createVolume(video, isTvMode() ? 1 : keptVolume, {
+    boost: boostLevel(pref("pb.audioBoost", "auto"), isTvMode()),
+    onSilent: () => {
+      // Web Audio is silent on this device: reopen here without it.
+      if (closed) return;
+      report("audio-boost-silent", {});
+      reopenAt(video.currentTime || playback.startAt || 0);
+    }
+  });
   const ratingBadge = h("div.player-rating-badge");
   const pauseOverlay = h("div.player-pause-overlay");
   const nextCard = h("div.player-next");
@@ -531,7 +543,12 @@ export function renderPlayer() {
       holdTimer: null,
       // Swipes from the top or bottom edge are the iPad's own (Control
       // Centre, the Home Screen), so they never change a level.
-      levelAllowed: pref("pb.swipeLevels", true) && !inEdgeZone(event.clientY, box.top, box.height),
+      // Not on the TV: its remote sets the volume, and a pointer drag there
+      // isn't meant as a swipe.
+      levelAllowed:
+        !isTvMode() &&
+        pref("pb.swipeLevels", true) &&
+        !inEdgeZone(event.clientY, box.top, box.height),
       side: levelSide(event.clientX, box.left, box.width),
       height: box.height
     };
@@ -1078,6 +1095,7 @@ export function renderPlayer() {
       ],
       ["Repackager", remux ? "" : remuxNote],
       ["hls.js", hlsNote],
+      ["Sound boost", volume.boosted ? "On" : ""],
       ["Tried before", tried.join(" • ")],
       ["Subtitles", activeSubtitle ? activeSubtitle.label : "Off"]
     ].filter(([, value]) => value);
@@ -2618,6 +2636,11 @@ export function renderPlayer() {
     startPlayback({ ...playback, url, startAt: at }, { replace: true });
     return true;
   }
+  // The same video in a fresh player (a new video element), at this point.
+  function reopenAt(at) {
+    save(true);
+    startPlayback({ ...playback, startAt: at }, { replace: true });
+  }
 
   // MKVs: read the file's header while it loads. If it holds formats Safari
   // can't play (e.g. DTS or TrueHD audio), don't wait for the timeout.
@@ -2808,6 +2831,8 @@ export function renderPlayer() {
     // from also pressing the focused button a second time.
     if (isTvMode()) {
       if (keyAction(event) === "ok") event.preventDefault();
+      // A key press lets the sound boost start if the browser held it back.
+      volume.prepare();
       return;
     }
     if (event.key === " ") {

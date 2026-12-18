@@ -1552,6 +1552,19 @@ export const PAGES = {
         def: ""
       },
       {
+        t: "select",
+        pref: "pb.audioBoost",
+        title: "Boost Quiet Audio",
+        sub: "Makes quiet movies louder and dialogue clearer, without distorting loud scenes. Auto: strong on the TV, off on the iPad.",
+        opts: [
+          { v: "auto", l: "Auto" },
+          { v: "strong", l: "Strong" },
+          { v: "light", l: "Light" },
+          { v: "off", l: "Off" }
+        ],
+        def: "auto"
+      },
+      {
         t: "note",
         text: "Safari can switch between the audio tracks a stream includes. MKV files with several tracks usually need VLC or Infuse."
       }

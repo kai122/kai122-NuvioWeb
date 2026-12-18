@@ -10,6 +10,11 @@ import {
   dimOpacity,
   levelPercent,
   canRouteAudio,
+  boostLevel,
+  downmixMatrix,
+  silenceVerdict,
+  BOOST_LEVELS,
+  SILENT_AFTER_S,
   MIN_BRIGHTNESS
 } from "../../app/js/levelsCore.js";
 
@@ -64,4 +69,30 @@ test("canRouteAudio only for videos the app may read the sound of", () => {
   assert.equal(canRouteAudio("https://cdn.example.com/x.mp4", origin), false); // would go silent
   assert.equal(canRouteAudio("", origin), false);
   assert.equal(canRouteAudio("not a link", origin), false);
+});
+
+test("boostLevel: auto is strong on the TV and off elsewhere", () => {
+  assert.equal(boostLevel("auto", true), BOOST_LEVELS.strong);
+  assert.equal(boostLevel(undefined, true), BOOST_LEVELS.strong);
+  assert.equal(boostLevel("auto", false), null);
+  assert.equal(boostLevel("off", true), null);
+  assert.equal(boostLevel("light", false), BOOST_LEVELS.light);
+  assert.equal(boostLevel("strong", false), BOOST_LEVELS.strong);
+  assert.equal(boostLevel("nonsense", true), null);
+});
+
+test("downmixMatrix keeps stereo as is and the dialogue at full level", () => {
+  const [left, right] = downmixMatrix(BOOST_LEVELS.strong);
+  // Web Audio order: L, R, C, LFE, SL, SR
+  assert.deepEqual([left[0], left[1], right[0], right[1]], [1, 0, 0, 1]); // stereo untouched
+  assert.equal(left[2], 1); // centre (dialogue) at full level on both sides
+  assert.equal(right[2], 1);
+  assert.equal(left[3] + right[3], 0); // no LFE
+  assert.ok(left[4] > 0 && left[5] === 0 && right[5] > 0 && right[4] === 0);
+});
+
+test("silenceVerdict waits, then gives up only after enough silent playing", () => {
+  assert.equal(silenceVerdict({ heardSound: true, playedSeconds: 1 }), "ok");
+  assert.equal(silenceVerdict({ heardSound: false, playedSeconds: 1 }), "wait");
+  assert.equal(silenceVerdict({ heardSound: false, playedSeconds: SILENT_AFTER_S }), "silent");
 });
