@@ -1747,6 +1747,13 @@ export const PAGES = {
       },
       {
         t: "toggle",
+        pref: "subs.autoSync",
+        title: "Sync Subtitles Automatically",
+        sub: "Listens to the speech while you watch and moves the subtitles to match. Earlier and Later in the player still work.",
+        def: true
+      },
+      {
+        t: "toggle",
         pref: "subs.forced",
         title: "Use Forced Subtitles",
         sub: "Prefer forced subtitles when audio matches the subtitle language; if unavailable, select nothing.",

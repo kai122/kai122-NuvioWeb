@@ -604,3 +604,18 @@ html.tv .player-progress:focus .player-progress-thumb {
   opacity: 1;
   transform: scale(1.2);
 }
+
+/* Subtitle Timing in the player's Subtitles panel: big enough to read from
+   the sofa. */
+html.tv .timing-value {
+  font-size: 22px;
+}
+
+html.tv .timing-btn {
+  height: 48px;
+  font-size: 18px;
+}
+
+html.tv .timing-note {
+  font-size: 16px;
+}
