@@ -141,7 +141,6 @@ export function createVolume(video, initial = 1, { boost = null, onSilent = null
   let routing = null; // a switch-over under way
   let chain = []; // the boost's nodes, to disconnect at the end
   let watch = null; // the silence check
-  let speech = null; // analyser on a mono mix, for automatic subtitle sync
   const routed = () => !!gain;
   const routable = () =>
     !!audioContextClass() &&
@@ -178,7 +177,6 @@ export function createVolume(video, initial = 1, { boost = null, onSilent = null
       volumeNode.connect(context.destination);
       gain = volumeNode;
       watchForSilence(source);
-      listenForSpeech(source);
       return true;
     } catch (_) {
       gain = null;
@@ -228,25 +226,6 @@ export function createVolume(video, initial = 1, { boost = null, onSilent = null
       onSilent?.();
     }, 1000);
   }
-  // A mono mix (5.1 folds in with the dialogue channel at full level) for
-  // the subtitle sync to measure speech on. Only measured, never heard.
-  function listenForSpeech(source) {
-    try {
-      const mono = context.createGain();
-      mono.channelCount = 1;
-      mono.channelCountMode = "explicit";
-      mono.channelInterpretation = "speakers";
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 2048;
-      analyser.smoothingTimeConstant = 0;
-      source.connect(mono).connect(analyser);
-      chain.push(mono, analyser);
-      speech = analyser;
-    } catch (_) {
-      speech = null;
-    }
-  }
-
   function stopWatch() {
     clearInterval(watch);
     watch = null;
@@ -324,26 +303,6 @@ export function createVolume(video, initial = 1, { boost = null, onSilent = null
     canChange,
     set,
     prepare,
-    // For automatic subtitle sync: the speech analyser once the sound goes
-    // through Web Audio (else null), and how long the sound takes from there
-    // to the speakers (seconds).
-    speechAnalyser() {
-      return gain && speech && context && context.state === "running" ? speech : null;
-    },
-    outputDelay() {
-      if (!context) return 0;
-      const total = Number(context.outputLatency || 0) + Number(context.baseLatency || 0);
-      return Number.isFinite(total) ? Math.min(0.5, Math.max(0, total)) : 0;
-    },
-    // Put the sound through Web Audio so it can be measured (call from a tap
-    // on the iPad). Resolves true once it is.
-    listen() {
-      if (gain) return Promise.resolve(true);
-      return switchOver().then(() => !!gain);
-    },
-    canListen() {
-      return !!gain || routable();
-    },
     destroy() {
       video.removeEventListener("play", keepAwake);
       video.removeEventListener("playing", restore);
@@ -358,7 +317,6 @@ export function createVolume(video, initial = 1, { boost = null, onSilent = null
       }
       gain = null;
       chain = [];
-      speech = null;
     }
   };
 }

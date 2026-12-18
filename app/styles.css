@@ -2206,47 +2206,6 @@ img.is-broken {
   font-variant-numeric: tabular-nums;
 }
 
-.timing-value {
-  margin: 2px 0 8px;
-  font-size: 18px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.timing-row {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.timing-btn {
-  flex: 1 1 0;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.1);
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.timing-btn.is-wide {
-  height: 44px;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.timing-btn:disabled {
-  opacity: 0.4;
-}
-
-.timing-note {
-  margin-bottom: 14px;
-  font-size: 13px;
-  line-height: 1.35;
-  color: rgba(255, 255, 255, 0.65);
-}
-
 .subs-reset {
   display: block;
   margin-top: 8px;
