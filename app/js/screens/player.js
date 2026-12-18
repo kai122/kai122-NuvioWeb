@@ -80,6 +80,17 @@ import {
   MIN_BRIGHTNESS
 } from "../levelsCore.js";
 import { createVolume, suspendAudio } from "../levelsAudio.js";
+import {
+  createSpeechLog,
+  speechBandLevel,
+  findSubtitleDelay,
+  describeDelay,
+  delayKey,
+  rememberDelay,
+  DELAYS_KEY,
+  BIN_S as SYNC_BIN_S,
+  MIN_HEARD_S as SYNC_MIN_HEARD_S
+} from "../subSyncCore.js";
 
 const SAVE_EVERY_MS = 5000;
 const HIDE_AFTER_MS = 3500;
@@ -368,7 +379,18 @@ export function renderPlayer() {
   let nativeTrack = null;
   // Subtitle style lives in Settings > Media > Playback > Subtitles. The
   // in-player panel edits the same settings.
+  // Subtitle timing: positive shows the lines later, negative earlier. Kept
+  // per video and subtitle file (see subSyncCore.js).
   let subDelay = 0;
+  let delaySetByHand = false; // you moved it: automatic sync leaves it be
+  // Automatic sync: speech levels heard, by video time (see subSyncCore.js).
+  const speechLog = createSpeechLog();
+  let syncTimer = 0;
+  let syncState = "off"; // off | listening | matched | unsure | deaf
+  let lastSyncCheck = 0;
+  let syncSuggested = null; // a match found while your own timing is kept
+  let syncPanelUpdate = null; // redraws the timing status while the panel is open
+  let heardUrl = ""; // the file the speech was heard on
   let meta = null; // full series/movie metadata, loaded in the background
   let nextVideo = null;
   let nextShown = false;
@@ -1140,12 +1162,179 @@ export function renderPlayer() {
       text = activeCues(cues, video.currentTime - subDelay)
         .map((cue) => cue.text)
         .join("\n");
-    } else if (activeSubtitle?.kind === "native" && nativeTrack?.activeCues?.length) {
-      text = [...nativeTrack.activeCues].map((cue) => cue.text.replace(/<[^>]+>/g, "")).join("\n");
+    } else if (activeSubtitle?.kind === "native" && nativeTrack) {
+      // Looked up by time (not the track's own active lines) so the timing
+      // setting moves these too.
+      text = activeCues(nativeCueList(), video.currentTime - subDelay)
+        .map((cue) => cue.text)
+        .join("\n");
     }
     if (text && stripSdhOn) text = stripSdh(text);
     if (subtitleText.textContent !== text) subtitleText.textContent = text;
     subtitleText.classList.toggle("is-empty", !text);
+  }
+
+  // A built-in track's lines as { start, end, text }, rebuilt when more arrive.
+  let nativeCache = { track: null, count: -1, list: [] };
+  function nativeCueList() {
+    const list = nativeTrack?.cues;
+    const count = list ? list.length : 0;
+    if (nativeCache.track === nativeTrack && nativeCache.count === count) return nativeCache.list;
+    const out = [];
+    for (let i = 0; i < count; i += 1) {
+      const cue = list[i];
+      out.push({
+        start: cue.startTime,
+        end: cue.endTime,
+        text: String(cue.text || "").replace(/<[^>]+>/g, "")
+      });
+    }
+    nativeCache = { track: nativeTrack, count, list: out };
+    return out;
+  }
+
+  // The lines of what's showing now, for the sync: [{ start, end }].
+  function timingCues() {
+    if (activeSubtitle?.kind === "addon") return cues;
+    if (activeSubtitle?.kind === "native") return nativeCueList();
+    return [];
+  }
+
+  // --- Subtitle timing ----------------------------------------------------------
+  function timingKey(entry) {
+    return delayKey(playback.videoId, entry ? `${entry.kind}:${entry.id}:${entry.lang}` : "");
+  }
+  function restoreDelay(entry) {
+    const saved = entry ? readJSON(DELAYS_KEY, {})[timingKey(entry)] : null;
+    subDelay = saved && Number.isFinite(Number(saved.d)) ? Number(saved.d) : 0;
+    delaySetByHand = !!saved && !saved.auto;
+    syncSuggested = null;
+    syncState = "off";
+    lastSyncCheck = 0;
+  }
+  function saveDelay(auto) {
+    if (!activeSubtitle) return;
+    writeJSON(
+      DELAYS_KEY,
+      rememberDelay(readJSON(DELAYS_KEY, {}), timingKey(activeSubtitle), subDelay, auto)
+    );
+  }
+  // Earlier (negative) or later (positive), by hand.
+  function nudgeDelay(step) {
+    subDelay = Math.max(-60, Math.min(60, Math.round((subDelay + step) * 100) / 100));
+    delaySetByHand = true;
+    saveDelay(false);
+    renderSubtitle();
+  }
+  function resetDelay() {
+    subDelay = 0;
+    delaySetByHand = false;
+    saveDelay(false);
+    syncSuggested = null;
+    syncState = "off";
+    lastSyncCheck = 0;
+    renderSubtitle();
+  }
+
+  // Automatic sync: measure the speech every tenth of a second while the
+  // video plays with subtitles on, and every 20 seconds see whether the
+  // lines match it better at another delay.
+  function syncWanted() {
+    return pref("subs.autoSync", true) && !!activeSubtitle;
+  }
+  function startSyncListening() {
+    if (syncTimer || closed) return;
+    let freq = null;
+    syncTimer = setInterval(() => {
+      if (closed) return stopSyncListening();
+      if (!syncWanted() || video.paused || video.seeking || video.readyState < 3) return;
+      const analyser = volume.speechAnalyser();
+      if (!analyser) {
+        if (syncState !== "deaf" && !volume.canListen()) {
+          syncState = "deaf";
+          syncPanelUpdate?.();
+        }
+        return;
+      }
+      if (!freq || freq.length !== analyser.frequencyBinCount)
+        freq = new Float32Array(analyser.frequencyBinCount);
+      analyser.getFloatFrequencyData(freq);
+      const level = speechBandLevel(freq, analyser.context.sampleRate, analyser.fftSize);
+      // What the analyser has now is heard a moment later: time it by then.
+      speechLog.add(video.currentTime, level);
+      if (syncState === "off" || syncState === "deaf") syncState = "listening";
+      const now = Date.now();
+      if (now - lastSyncCheck > (syncState === "matched" ? 60000 : 20000)) {
+        lastSyncCheck = now;
+        runSync(false);
+      } else if (syncPanelUpdate && Math.round(speechLog.heardSeconds * 10) % 10 === 0) {
+        syncPanelUpdate();
+      }
+    }, SYNC_BIN_S * 1000);
+  }
+  function stopSyncListening() {
+    clearInterval(syncTimer);
+    syncTimer = 0;
+  }
+  function clearSpeechLog() {
+    speechLog.clear();
+    lastSyncCheck = 0;
+    if (syncState !== "deaf") syncState = activeSubtitle ? "listening" : "off";
+  }
+  // Checks the match now; applies a confident one unless you set the timing.
+  function runSync(fromButton) {
+    if (!activeSubtitle) return null;
+    const around = video.currentTime;
+    const slots = speechLog.slots().filter((s) => Math.abs(s.slot * SYNC_BIN_S - around) <= 240);
+    const found = findSubtitleDelay(slots, timingCues());
+    if (!found.ok) {
+      if (syncState !== "matched" && found.reason !== "listening") syncState = "unsure";
+      syncPanelUpdate?.();
+      return found;
+    }
+    const delay = Math.round((found.delay + volume.outputDelay()) * 20) / 20;
+    syncState = "matched";
+    const allowed = fromButton || !delaySetByHand;
+    syncSuggested = allowed ? null : delay;
+    if (allowed && Math.abs(delay - subDelay) >= (subDelay === 0 ? 0.2 : 0.35)) {
+      subDelay = delay;
+      delaySetByHand = false;
+      saveDelay(true);
+      renderSubtitle();
+      toast(`Subtitles synced to the speech (${describeDelay(delay)})`);
+      report("subtitle-autosync", { delay, score: found.score, z: found.z });
+    }
+    syncPanelUpdate?.();
+    return found;
+  }
+  // "Sync now": on the iPad this tap lets the sound be measured.
+  function syncNow() {
+    delaySetByHand = false;
+    volume.listen().then((ok) => {
+      if (!ok) syncState = "deaf";
+      else {
+        if (syncState === "off" || syncState === "deaf") syncState = "listening";
+        startSyncListening();
+        runSync(true);
+      }
+      syncPanelUpdate?.();
+    });
+  }
+  function syncStatusText() {
+    if (!pref("subs.autoSync", true)) return "Automatic sync is off (Settings > Subtitles).";
+    if (syncState === "deaf")
+      return "Automatic sync can't hear this source. Use Earlier and Later.";
+    if (
+      syncState === "matched" &&
+      syncSuggested !== null &&
+      Math.abs(syncSuggested - subDelay) >= 0.2
+    )
+      return `You set this timing. The speech suggests ${describeDelay(syncSuggested)}: Sync now uses that.`;
+    if (syncState === "matched") return `Synced to the speech: ${describeDelay(subDelay)}.`;
+    const heard = Math.floor(speechLog.heardSeconds);
+    if (heard < SYNC_MIN_HEARD_S)
+      return `Listening to the speech to sync them (${heard} of ${SYNC_MIN_HEARD_S} s played).`;
+    return "Still listening: no clear match yet.";
   }
 
   function preferredLanguages() {
@@ -1189,7 +1378,7 @@ export function renderPlayer() {
     nativeTrack = null;
     cues = [];
     activeSubtitle = entry;
-    subDelay = 0;
+    restoreDelay(entry);
     if (!entry) {
       renderSubtitle();
       renderToolbar();
@@ -1233,7 +1422,10 @@ export function renderPlayer() {
     }
     renderSubtitle();
     renderToolbar();
-    if (activeSubtitle) subtitleLoop();
+    if (activeSubtitle) {
+      subtitleLoop();
+      if (syncWanted()) startSyncListening();
+    }
   }
 
   // A stream can list a subtitle track that never gets any lines (often an
@@ -1323,6 +1515,7 @@ export function renderPlayer() {
           "button.subs-lang",
           {
             type: "button",
+            "data-tvkey": "lang-none",
             class: !activeSubtitle && selectedLang === null ? "is-selected" : "",
             onclick: () => {
               selectedLang = null;
@@ -1336,6 +1529,7 @@ export function renderPlayer() {
             "button.subs-lang",
             {
               type: "button",
+              "data-tvkey": `lang-${lang}`,
               class: lang === selectedLang ? "is-selected" : "",
               onclick: () => {
                 selectedLang = lang;
@@ -1360,6 +1554,7 @@ export function renderPlayer() {
                 "button.subs-item",
                 {
                   type: "button",
+                  "data-tvkey": `sub-${entry.id}`,
                   class: activeSubtitle?.id === entry.id ? "is-selected" : "",
                   onclick: () => selectSubtitle(entry).then(drawAll)
                 },
@@ -1385,14 +1580,104 @@ export function renderPlayer() {
       );
     }
 
-    function stepper(value, onMinus, onPlus) {
+    function stepper(value, onMinus, onPlus, key) {
       return h(
         "div.stepper",
         {},
-        h("button.stepper-btn", { type: "button", onclick: onMinus }, "−"),
+        h(
+          "button.stepper-btn",
+          { type: "button", "data-tvkey": `${key}-minus`, onclick: onMinus },
+          "−"
+        ),
         h("span.stepper-value", {}, value),
-        h("button.stepper-btn", { type: "button", onclick: onPlus }, "+")
+        h(
+          "button.stepper-btn",
+          { type: "button", "data-tvkey": `${key}-plus`, onclick: onPlus },
+          "+"
+        )
       );
+    }
+
+    // Redrawing a column replaces its buttons: keep the remote on the same
+    // button (else the next OK lands on another one, like the subtitle
+    // you picked, and picking it again set the timing back to zero).
+    function keepFocus(draw) {
+      const was = document.activeElement;
+      const key = was && panelHost.contains(was) ? was.dataset.tvkey : null;
+      draw();
+      if (!key || (document.activeElement && panelHost.contains(document.activeElement))) return;
+      const again = [...panelHost.querySelectorAll("[data-tvkey]")].find(
+        (el) => el.dataset.tvkey === key
+      );
+      if (again) again.focus({ preventScroll: true });
+    }
+
+    // Subtitle Timing: Earlier and Later move the lines, in quarter seconds
+    // or whole seconds. Kept for this video and this subtitle file.
+    function timingControls() {
+      const button = (label, key, step, wide) =>
+        h(
+          `button.timing-btn${wide ? ".is-wide" : ""}`,
+          {
+            type: "button",
+            "data-tvkey": key,
+            onclick: () => {
+              nudgeDelay(step);
+              drawStyle();
+            }
+          },
+          label
+        );
+      return [
+        h("div.subs-label", {}, "Subtitle Timing"),
+        h("div.timing-value", { "aria-live": "polite" }, describeDelay(subDelay)),
+        h(
+          "div.timing-row",
+          {},
+          button("Earlier", "delay-earlier", -0.25, true),
+          button("Later", "delay-later", 0.25, true)
+        ),
+        h(
+          "div.timing-row",
+          {},
+          button("1 s earlier", "delay-earlier-1", -1),
+          button("1 s later", "delay-later-1", 1)
+        ),
+        h(
+          "div.timing-row",
+          {},
+          h(
+            "button.timing-btn",
+            {
+              type: "button",
+              "data-tvkey": "delay-sync",
+              disabled: !activeSubtitle || !pref("subs.autoSync", true),
+              onclick: () => {
+                syncNow();
+                drawStyle();
+              }
+            },
+            "Sync now"
+          ),
+          h(
+            "button.timing-btn",
+            {
+              type: "button",
+              "data-tvkey": "delay-reset",
+              onclick: () => {
+                resetDelay();
+                drawStyle();
+              }
+            },
+            "Reset"
+          )
+        ),
+        h(
+          "div.timing-note",
+          {},
+          activeSubtitle ? syncStatusText() : "Turn subtitles on to sync them."
+        )
+      ];
     }
 
     function saveStyle(key, value) {
@@ -1406,79 +1691,74 @@ export function renderPlayer() {
       const bold = !!pref("subs.bold", false);
       const currentColor = pref("subs.color", "#ffffff");
       const bgOpacity = Number(pref("subs.bgOpacity", 0));
-      fill(
-        styleCol,
-        h("div.subs-col-title", {}, "Style"),
-        h("div.subs-label", {}, "Subtitle Delay"),
-        stepper(
-          `${subDelay >= 0 ? "+" : ""}${subDelay.toFixed(3)}s`,
-          () => {
-            subDelay -= 0.25;
-            renderSubtitle();
-            drawStyle();
-          },
-          () => {
-            subDelay += 0.25;
-            renderSubtitle();
-            drawStyle();
-          }
-        ),
-        h(
-          "button.subs-reset",
-          {
-            type: "button",
-            onclick: () => {
-              subDelay = 0;
-              renderSubtitle();
-              drawStyle();
-            }
-          },
-          "Reset"
-        ),
-        h("div.subs-label", {}, "Font Size"),
-        stepper(
-          `${size}%`,
-          () => saveStyle("subs.size", Math.max(60, size - 5)),
-          () => saveStyle("subs.size", Math.min(160, size + 5))
-        ),
-        h("div.subs-label", {}, "Bold"),
-        h(
-          "button.subs-toggle",
-          {
-            type: "button",
-            class: bold ? "is-on" : "",
-            onclick: () => saveStyle("subs.bold", !bold)
-          },
-          bold ? "On" : "Off"
-        ),
-        h("div.subs-label", {}, "Color"),
-        h(
-          "div.swatches",
-          {},
-          SUB_COLORS.map((color) =>
-            h("button.swatch", {
+      keepFocus(() =>
+        fill(
+          styleCol,
+          h("div.subs-col-title", {}, "Timing and style"),
+          ...timingControls(),
+          h("div.subs-label", {}, "Font Size"),
+          stepper(
+            `${size}%`,
+            () => saveStyle("subs.size", Math.max(60, size - 5)),
+            () => saveStyle("subs.size", Math.min(160, size + 5)),
+            "size"
+          ),
+          h("div.subs-label", {}, "Bold"),
+          h(
+            "button.subs-toggle",
+            {
               type: "button",
-              "aria-label": color,
-              class: currentColor === color ? "is-selected" : "",
-              style: { background: color },
-              onclick: () => saveStyle("subs.color", color)
-            })
+              "data-tvkey": "bold",
+              class: bold ? "is-on" : "",
+              onclick: () => saveStyle("subs.bold", !bold)
+            },
+            bold ? "On" : "Off"
+          ),
+          h("div.subs-label", {}, "Color"),
+          h(
+            "div.swatches",
+            {},
+            SUB_COLORS.map((color) =>
+              h("button.swatch", {
+                type: "button",
+                "aria-label": color,
+                "data-tvkey": `color-${color}`,
+                class: currentColor === color ? "is-selected" : "",
+                style: { background: color },
+                onclick: () => saveStyle("subs.color", color)
+              })
+            )
+          ),
+          h("div.subs-label", {}, "Background"),
+          stepper(
+            `${bgOpacity}%`,
+            () => saveStyle("subs.bgOpacity", Math.max(0, bgOpacity - 25)),
+            () => saveStyle("subs.bgOpacity", Math.min(100, bgOpacity + 25)),
+            "bg"
           )
-        ),
-        h("div.subs-label", {}, "Background"),
-        stepper(
-          `${bgOpacity}%`,
-          () => saveStyle("subs.bgOpacity", Math.max(0, bgOpacity - 25)),
-          () => saveStyle("subs.bgOpacity", Math.min(100, bgOpacity + 25))
         )
       );
     }
 
     function drawAll() {
-      drawLangs();
-      drawList();
-      drawStyle();
+      keepFocus(() => {
+        drawLangs();
+        drawList();
+        drawStyle();
+      });
     }
+    // The sync's progress shows while the panel is open.
+    syncPanelUpdate = () => {
+      if (!styleCol.isConnected) {
+        syncPanelUpdate = null;
+        return;
+      }
+      const note = styleCol.querySelector(".timing-note");
+      const value = styleCol.querySelector(".timing-value");
+      if (note)
+        note.textContent = activeSubtitle ? syncStatusText() : "Turn subtitles on to sync them.";
+      if (value) value.textContent = describeDelay(subDelay);
+    };
 
     drawAll();
     openPanel(
@@ -2516,6 +2796,9 @@ export function renderPlayer() {
 
   async function loadSource(url, startAt = 0, { forceRemux = false } = {}) {
     intendedStart = startAt;
+    // Another file can have other timing: hear it afresh.
+    if (url !== heardUrl) clearSpeechLog();
+    heardUrl = url;
     if (offline) return loadOffline(startAt, { forceRemux });
     // "Try again" or the repackager retry can start a load while another is
     // still opening the same link: only the newest one may go on.
@@ -3131,6 +3414,7 @@ export function renderPlayer() {
       clearTimeout(levelHideTimer);
       clearInterval(nextTimer);
       clearInterval(nativeWatch);
+      stopSyncListening();
       cancelAnimationFrame(subFrame);
       window.removeEventListener("nuvio:pref", onPrefChange);
       window.removeEventListener("offline", onOffline);
