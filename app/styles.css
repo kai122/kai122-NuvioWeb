@@ -5091,6 +5091,17 @@ html.is-standalone body {
 .downloads-note.is-quiet {
   color: var(--text-2);
 }
+.downloads-note.is-warning {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid rgba(255, 200, 87, 0.35);
+  background: rgba(255, 200, 87, 0.1);
+}
+.downloads-note.is-warning p {
+  margin: 0;
+}
 .downloads-list {
   display: flex;
   flex-direction: column;

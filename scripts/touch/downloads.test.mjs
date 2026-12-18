@@ -5,6 +5,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  codecHint,
+  unplayableCodecs,
+  videoCodecOf,
+  rankForDownload,
+  downloadCandidates,
   expectedBytes,
   formatBytes,
   canDownloadUrl,
@@ -264,4 +269,137 @@ test("absolute episode number counts from the first episode, specials left out",
   assert.equal(absoluteEpisodeOf(videos, "s1e1"), 1);
   assert.equal(absoluteEpisodeOf(videos, "s0e1"), 0);
   assert.equal(absoluteEpisodeOf(undefined, "x"), 0);
+});
+
+test("a source's listing says its video format", () => {
+  assert.equal(codecHint({ title: "Show S01E01 1080p WEB-DL AV1 Opus" }), "av1");
+  assert.equal(codecHint({ title: "Show.S01E01.1080p.x265-GRP" }), "hevc");
+  assert.equal(codecHint({ description: "HEVC 10bit" }), "hevc");
+  assert.equal(codecHint({ behaviorHints: { filename: "Show.S01E01.H.265.mkv" } }), "hevc");
+  assert.equal(codecHint({ title: "Show S01E01 1080p x264" }), "");
+  assert.equal(codecHint({ title: "Travel1080p" }), "");
+});
+
+test("the formats a device can't play", () => {
+  const ms = (ok) => ({ isTypeSupported: (t) => ok.some((c) => t.includes(c)) });
+  assert.deepEqual(unplayableCodecs({ ManagedMediaSource: ms(["hvc1", "vp09"]) }), ["av1"]);
+  assert.deepEqual(unplayableCodecs({ MediaSource: ms(["hvc1", "vp09", "av01"]) }), []);
+  // No Media Source: the video element decides.
+  const document = {
+    createElement: () => ({ canPlayType: (t) => (t.includes("hvc1") ? "probably" : "") })
+  };
+  assert.deepEqual(unplayableCodecs({ document }), ["av1", "vp9"]);
+  // Nothing to ask: can't tell, so nothing is blocked.
+  assert.deepEqual(unplayableCodecs({}), []);
+});
+
+test("reads the video format from a file's first bytes", () => {
+  const vint = (n) => [0x80 | n];
+  const el = (id, payload) => [...id, ...vint(payload.length), ...payload];
+  const ascii = (t) => [...Buffer.from(t)];
+  const mkv = (codec) =>
+    new Uint8Array([
+      ...el([0x1a, 0x45, 0xdf, 0xa3], el([0x42, 0x82], ascii("matroska"))),
+      ...[0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+      ...el([0x16, 0x54, 0xae, 0x6b], el([0xae], [...el([0x83], [1]), ...el([0x86], ascii(codec))]))
+    ]);
+  assert.equal(videoCodecOf(mkv("V_AV1")), "av1");
+  assert.equal(videoCodecOf(mkv("V_MPEGH/ISO/HEVC")), "hevc");
+  assert.equal(videoCodecOf(mkv("V_MPEG4/ISO/AVC")), "avc");
+  // An MP4 piece: an audio track's stsd, then the video one.
+  const stsd = (format) => [
+    0,
+    0,
+    0,
+    40,
+    ...ascii("stsd"),
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    24,
+    ...ascii(format)
+  ];
+  const mp4 = new Uint8Array([
+    0,
+    0,
+    0,
+    16,
+    ...ascii("ftypisom"),
+    0,
+    0,
+    0,
+    0,
+    ...stsd("mp4a"),
+    ...stsd("av01")
+  ]);
+  assert.equal(videoCodecOf(mp4), "av1");
+  assert.equal(
+    videoCodecOf(new Uint8Array([0, 0, 0, 16, ...ascii("ftypisom"), 0, 0, 0, 0, ...stsd("avc1")])),
+    "avc"
+  );
+  assert.equal(videoCodecOf(new Uint8Array(64)), "");
+});
+
+test("downloads pick the smallest 1080p file", () => {
+  const item = (title, extra = {}) => ({ stream: { title, url: `https://x/${title}`, ...extra } });
+  const list = [
+    item("Show S01E01 2160p 9.8 GB"),
+    item("Show S01E01 1080p 3.1 GB"),
+    item("Show S01E01 720p 0.9 GB"),
+    item("Show S01E01 1080p 1.4 GB"),
+    item("Show S01E01 1080p"),
+    item("Show S01E01 1080p 1.2 GB 👤 2")
+  ];
+  const ranked = rankForDownload(list).map((i) => i.stream.title);
+  assert.deepEqual(ranked, [
+    "Show S01E01 1080p 1.4 GB",
+    "Show S01E01 1080p 3.1 GB",
+    "Show S01E01 1080p",
+    "Show S01E01 720p 0.9 GB",
+    "Show S01E01 2160p 9.8 GB",
+    "Show S01E01 1080p 1.2 GB 👤 2"
+  ]);
+  // Same size: the episode's own release group first.
+  const tie = [
+    item("A 1080p 1.4 GB", { behaviorHints: { bingeGroup: "a" } }),
+    item("B 1080p 1.4 GB", { behaviorHints: { bingeGroup: "b" } })
+  ];
+  assert.equal(rankForDownload(tie, { bingeGroup: "b" })[0].stream.title, "B 1080p 1.4 GB");
+});
+
+test("downloads skip unplayable formats and sources already turned down", () => {
+  const item = (title, extra = {}) => ({ stream: { title, url: `https://x/${title}`, ...extra } });
+  const list = [
+    item("A 1080p AV1 0.8 GB", { behaviorHints: { bingeGroup: "av1-group" } }),
+    item("B 1080p x264 1.6 GB"),
+    item("C 1080p x265 1.1 GB"),
+    item("D 1080p 1.3 GB", { behaviorHints: { bingeGroup: "av1-group" } })
+  ];
+  const left = downloadCandidates(list, {
+    blocked: ["av1"],
+    avoid: ["https://x/C 1080p x265 1.1 GB"],
+    avoidGroups: ["av1-group"]
+  }).map((i) => i.stream.title);
+  assert.deepEqual(left, ["B 1080p x264 1.6 GB"]);
+});
+
+test("the next downloaded episode skips one that won't play here", () => {
+  const ep = (episode, extra = {}) => ({
+    id: `e${episode}`,
+    metaId: "tt1",
+    season: 1,
+    episode,
+    status: "done",
+    ...extra
+  });
+  const list = [ep(1), ep(2, { unplayable: "av1" }), ep(3)];
+  assert.equal(nextDownloaded(list, list[0]).id, "e3");
 });
