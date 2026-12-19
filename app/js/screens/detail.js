@@ -692,8 +692,10 @@ function withTimeout(promise, ms, fallback) {
   ]);
 }
 
-export function renderDetail([type, rawId]) {
+export function renderDetail([type, rawId, rawSeason]) {
   const id = String(rawId || "");
+  // #/detail/series/<id>/<season> opens at that season (the Calendar).
+  const askedSeason = /^\d+$/.test(String(rawSeason || "")) ? Number(rawSeason) : null;
   if (type === "series") {
     freshEpisodeId = newEpisodeOf(id)?.id || "";
     markShowSeen(id);
@@ -912,7 +914,7 @@ export function renderDetail([type, rawId]) {
         : logosBlock("Production", meta.companies),
       castBlock(meta),
       trailersBlock(meta),
-      ...(meta.type === "series" ? seasonsBlock(meta, episodes, next?.season) : []),
+      ...(meta.type === "series" ? seasonsBlock(meta, episodes, askedSeason ?? next?.season) : []),
       meta.collection ? tmdbRow(meta.collection.name, meta.collection.parts) : null,
       detailsBlock(meta),
       tmdbRow("More Like This", meta.recommendations),

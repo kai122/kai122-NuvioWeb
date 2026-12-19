@@ -198,6 +198,7 @@ html.tv {
 
 html.tv .screen-discover,
 html.tv .screen-library,
+html.tv .screen-calendar,
 html.tv .screen-downloads {
   --margin: 36px;
 }
@@ -223,6 +224,7 @@ html.tv.tv-scrolled .tabbar:not(:focus-within) {
 /* The tab pages start below the bar (Home's hero runs under it). */
 html.tv body[data-route="search"] main.view > *,
 html.tv body[data-route="library"] main.view > *,
+html.tv body[data-route="calendar"] main.view > *,
 html.tv body[data-route="downloads"] main.view > *,
 html.tv body[data-route="profile"] main.view > * {
   padding-top: 84px;
@@ -603,4 +605,18 @@ html.tv .player-progress:focus {
 html.tv .player-progress:focus .player-progress-thumb {
   opacity: 1;
   transform: scale(1.2);
+}
+
+/* Calendar: the ring sits inside a day and an episode row, so the month's
+   rounded card doesn't cut it off. */
+html.tv .cal-cell:focus,
+html.tv .cal-ep:focus {
+  outline-offset: -4px;
+}
+
+html.tv .cal-cell:focus,
+html.tv .cal-ep:focus,
+html.tv .cal-nav:focus,
+html.tv .cal-side-clear:focus {
+  background: var(--focus-bg);
 }

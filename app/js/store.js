@@ -78,7 +78,8 @@ export const store = {
       "collections",
       "cwHidden",
       "autoLibrarySkip",
-      "watchLog"
+      "watchLog",
+      "releaseCalendar"
     ]) {
       try {
         localStorage.removeItem(`${PREFIX}${key}.${id}`);

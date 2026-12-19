@@ -25,6 +25,7 @@ import { setupAppMode } from "./install.js";
 import { syncPushShows } from "./services/push.js";
 import { runAutoLibrary } from "./smart.js";
 import { renderStats } from "./screens/stats.js";
+import { renderCalendar } from "./screens/calendar.js";
 import { refreshEpisodeNews, newEpisodeList } from "./episodeNews.js";
 import { pullCompanion } from "./services/companionSync.js";
 import { startCastReceiver } from "./services/cast.js";
@@ -35,7 +36,7 @@ import { initTvMode, isTvMode } from "./tv.js";
 initTvMode();
 watchViewport();
 
-const TAB_ROUTES = new Set(["home", "search", "library", "downloads", "profile"]);
+const TAB_ROUTES = new Set(["home", "search", "library", "calendar", "downloads", "profile"]);
 const view = h("main.view");
 document.body.append(view);
 createTabBar();
@@ -70,6 +71,8 @@ function build(route) {
       return renderDiscover(route.params);
     case "library":
       return renderLibrary();
+    case "calendar":
+      return renderCalendar();
     case "downloads":
       return renderDownloads(route.params);
     case "stats":
