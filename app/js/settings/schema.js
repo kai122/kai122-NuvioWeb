@@ -813,7 +813,7 @@ export const PAGES = {
         opts: [
           {
             v: "auto",
-            l: "Best for this device (1080p on iPad, 4K on TV)"
+            l: "Best for this device (1080p on phones and tablets, 4K on TV)"
           },
           {
             v: "2160",
@@ -1460,6 +1460,13 @@ export const PAGES = {
         title: "Swipe Brightness And Volume",
         sub: "Swipe up or down on the left side for brightness, or on the right side for volume.",
         def: true
+      },
+      {
+        t: "toggle",
+        pref: "pb.androidLandscape",
+        title: "Turn to landscape when playing",
+        sub: "Android phones: opens the player full screen, sideways.",
+        def: true
       }
     ],
     custom: null
@@ -1555,7 +1562,7 @@ export const PAGES = {
         t: "select",
         pref: "pb.audioBoost",
         title: "Boost Quiet Audio",
-        sub: "Makes quiet movies louder and dialogue clearer, without distorting loud scenes. Auto: strong on the TV, off on the iPad.",
+        sub: "Makes quiet movies louder and dialogue clearer, without distorting loud scenes. Auto: strong on the TV, off on phones and tablets.",
         opts: [
           { v: "auto", l: "Auto" },
           { v: "strong", l: "Strong" },

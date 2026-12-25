@@ -24,7 +24,8 @@ import {
   replaceDownload,
   replaceUnplayable,
   unplayableDownloads,
-  checkSavedFormats
+  checkSavedFormats,
+  deviceWord
 } from "../downloads.js";
 import { groupDownloads, groupProgress } from "../downloadsCore.js";
 
@@ -605,13 +606,18 @@ function listPage() {
     storageLine.textContent = parts.join(" · ");
     const items = downloads();
     const running = items.some(isRunning);
+    const device = deviceWord();
+    const apple = device === "iPad" || device === "iPhone";
+    const system = device === "iPad" ? "iPadOS" : device === "iPhone" ? "iOS" : "the browser";
     fill(
       notes,
       unplayableNote(),
       !downloadsSupported()
         ? h("p.downloads-note", {}, `Can't download on this device: ${downloadsProblem()}.`)
         : null,
-      downloadsSupported() && !isStandalone()
+      // Safari and Home Screen apps keep separate storage. Android browsers
+      // share theirs with the installed app, so the note is for Apple only.
+      downloadsSupported() && !isStandalone() && apple
         ? h(
             "p.downloads-note",
             {},
@@ -625,14 +631,14 @@ function listPage() {
         ? h(
             "p.downloads-note",
             {},
-            "Downloads keep going while you use the rest of Nuvio. If you switch to another app or lock the iPad, they pause and carry on from where they stopped when you come back."
+            `Downloads keep going while you use the rest of Nuvio. If you switch to another app or lock the ${device}, they pause and carry on from where they stopped when you come back.`
           )
         : null,
       items.length && !info.persisted
         ? h(
             "p.downloads-note.is-quiet",
             {},
-            "If your iPad gets very low on space, iPadOS may clear downloads. Check they're here before you go offline."
+            `If your ${device} gets very low on space, ${system} may clear downloads. Check they're here before you go offline.`
           )
         : null
     );

@@ -1,3 +1,6 @@
+// First: picks up a "Share your setup" link (#setup=…) and takes it out of
+// the address before the router reads it.
+import { offerPendingSetup } from "./setupShare.js";
 import "./sentry.js";
 import "./prefs.js";
 import { h, prefersReducedMotion, fill } from "./dom.js";
@@ -121,6 +124,11 @@ function show(route, direction) {
   if (!screen) {
     navigate("home", { replace: true });
     return;
+  }
+  // A friend's setup link waiting: offer it on Home once the screen is up
+  // (sheets close on every route change, so not before).
+  if (route.name === "home") {
+    setTimeout(() => parseRoute().name === "home" && offerPendingSetup(), 700);
   }
   const key = routeKey(route);
   if (current) {

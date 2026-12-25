@@ -6199,3 +6199,106 @@ html.is-standalone body {
     width: 104px;
   }
 }
+
+/* Setup share: "Share", "Copy from…" on the Add-ons screen and the sheets
+   they open (setupShare.js). */
+.addon-list-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.addon-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+@media (max-width: 480px) {
+  .addon-head-actions .pill-button {
+    height: 34px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+}
+.setup-share .form-hint {
+  margin: 0;
+  line-height: 1.45;
+}
+.setup-share-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setup-share-list li {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.setup-share-warn {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border-left: 3px solid var(--warning);
+  background: rgba(255, 200, 87, 0.1);
+  color: var(--text);
+}
+.setup-share-warn b {
+  color: var(--warning);
+}
+.setup-share-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  font-size: 15px;
+}
+.setup-share-check input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.setup-share-status:empty {
+  display: none;
+}
+.setup-share-link {
+  height: auto;
+  min-height: 84px;
+  padding: 12px 14px;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  word-break: break-all;
+  resize: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.setup-share .form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+.setup-share .form-actions .pill-button {
+  flex: none;
+  height: 50px;
+  padding: 0 18px;
+}
+.setup-share .form-actions .play-button {
+  flex: 1;
+  width: auto;
+  height: 50px;
+  margin: 0;
+}
+.setup-share-profiles {
+  padding: 0;
+}
+.setup-share-profiles .option:disabled {
+  opacity: 0.5;
+}

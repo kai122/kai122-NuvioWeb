@@ -2,6 +2,7 @@ import { h, icon, safeImageUrl, safeHttpUrl, fill } from "../dom.js";
 import { store } from "../store.js";
 import { loadAllAddons, fetchManifest, normalizeManifestUrl, forgetCached } from "../addons.js";
 import { openSheet, toast } from "../sheet.js";
+import { openShareSetup, openCopyFromProfile } from "../setupShare.js";
 
 // Lets Home rebuild its rows after add-ons change.
 function addonsChanged() {
@@ -29,8 +30,11 @@ function toggle(on, onChange, label) {
 export function sectionAddons() {
   const listEl = h("div.addon-list", {}, h("div.settings-loading", {}, h("span.spinner")));
 
+  let loaded = []; // the add-ons last drawn, for their names in Share
+
   async function draw() {
     const addons = await loadAllAddons({ refresh: true });
+    loaded = addons;
     if (!addons.length) {
       fill(
         listEl,
@@ -237,7 +241,28 @@ export function sectionAddons() {
       "div.addon-list-head",
       {},
       h("div.set-section-label", {}, "Installed Addons"),
-      h("button.pill-button", { type: "button", onclick: openAddSheet }, icon("add", 20), "Add")
+      h(
+        "div.addon-head-actions",
+        {},
+        store.profiles().length > 1
+          ? h(
+              "button.pill-button.is-ghost",
+              { type: "button", onclick: () => openCopyFromProfile(() => draw()) },
+              "Copy from…"
+            )
+          : null,
+        h(
+          "button.pill-button.is-ghost",
+          {
+            type: "button",
+            "aria-label": "Share my add-ons and settings",
+            onclick: () => openShareSetup(loaded)
+          },
+          icon("link", 20),
+          "Share"
+        ),
+        h("button.pill-button", { type: "button", onclick: openAddSheet }, icon("add", 20), "Add")
+      )
     ),
     h(
       "p.settings-note",

@@ -2,6 +2,7 @@
 import { h, icon, fill, safeHttpUrl } from "./dom.js";
 import { openSheet, toast } from "./sheet.js";
 import { isTvMode } from "./tvCore.js";
+import { deviceLabel } from "./castCore.js";
 import { qrDataUrl } from "./qr.js";
 import { startCastReceiver } from "./services/cast.js";
 import {
@@ -42,7 +43,7 @@ export function openSignIn({ onDone, onFail } = {}) {
       h(
         "p.form-hint",
         {},
-        `Approve this sign-in with your Nuvio account. Your profiles, add-ons, Continue Watching, watched history and library are then downloaded to this ${tv ? "TV" : "iPad"}.`
+        `Approve this sign-in with your Nuvio account. Your profiles, add-ons, Continue Watching, watched history and library are then downloaded to this ${deviceLabel(navigator.userAgent, tv, navigator.maxTouchPoints)}.`
       ),
       body
     ),

@@ -53,7 +53,7 @@ import {
   rememberSkipTimes
 } from "../downloads.js";
 import { canDownloadUrl } from "../downloadsCore.js";
-import { canCast } from "../castCore.js";
+import { canCast, deviceLabel } from "../castCore.js";
 import { castAvailable, playOnTv } from "../services/cast.js";
 import { createHandoffReporter } from "../services/handoff.js";
 import { isFinished, mkvByName, playMethod } from "../playbackCore.js";
@@ -116,6 +116,115 @@ function writeJSON(key, value) {
   } catch (_) {
     /* ignore */
   }
+}
+
+// What to call this device in messages: "iPad", "iPhone", "phone", "tablet"
+// or "computer".
+function thisDevice() {
+  try {
+    return deviceLabel(navigator.userAgent, false, navigator.maxTouchPoints);
+  } catch (_) {
+    return "device";
+  }
+}
+
+// Who may clear saved files when space runs low.
+function clearedBy() {
+  const device = thisDevice();
+  if (device === "iPad") return "iPadOS";
+  if (device === "iPhone") return "iOS";
+  return "The browser";
+}
+
+// --- Android phones: full screen and sideways while playing ----------------
+// Best effort: Chrome on Android lets a page go full screen (hiding the
+// system bars) and then lock the screen to landscape. The whole page goes
+// full screen, not the player, so it stays that way when the next episode's
+// player replaces this one. Nothing here may throw.
+let autoFullscreen = false; // the player put the page in full screen
+let orientationLocked = false;
+// Going full screen needs a recent tap. When the player opened without one
+// (or too long after it), the first tap in the player tries again.
+let retryOnTap = false;
+
+function isAndroidPhone() {
+  const ua = String(navigator.userAgent || "");
+  return /Android/i.test(ua) && /Mobile/i.test(ua) && !isTvMode();
+}
+
+function fullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function lockLandscape() {
+  try {
+    const lock = screen.orientation?.lock?.("landscape");
+    if (lock && typeof lock.then === "function") {
+      lock.then(
+        () => {
+          orientationLocked = true;
+        },
+        () => {}
+      );
+    }
+  } catch (_) {
+    /* not supported */
+  }
+}
+
+function enterAndroidLandscape() {
+  retryOnTap = false;
+  try {
+    if (!isAndroidPhone() || !pref("pb.androidLandscape", true)) return;
+    if (fullscreenElement()) {
+      lockLandscape();
+      return;
+    }
+    const page = document.documentElement;
+    const request = page.requestFullscreen
+      ? page.requestFullscreen({ navigationUI: "hide" })
+      : page.webkitRequestFullscreen?.();
+    if (request && typeof request.then === "function") {
+      request.then(
+        () => {
+          autoFullscreen = true;
+          lockLandscape();
+        },
+        () => {
+          retryOnTap = true;
+        }
+      );
+    } else if (fullscreenElement()) {
+      autoFullscreen = true;
+      lockLandscape();
+    }
+  } catch (_) {
+    /* best effort */
+  }
+}
+
+// After the player closes: back to normal, unless another player (the next
+// episode) has already taken its place.
+function leaveAndroidLandscape(closing) {
+  retryOnTap = false;
+  setTimeout(() => {
+    try {
+      const players = document.querySelectorAll(".screen-player");
+      if (Array.from(players).some((el) => el !== closing)) return;
+      if (orientationLocked) screen.orientation?.unlock?.();
+      orientationLocked = false;
+      if (autoFullscreen && fullscreenElement()) {
+        const exit = document.exitFullscreen
+          ? document.exitFullscreen()
+          : document.webkitExitFullscreen?.();
+        exit?.catch?.(() => {});
+      }
+      autoFullscreen = false;
+    } catch (_) {
+      autoFullscreen = false;
+      orientationLocked = false;
+    }
+  }, 0);
 }
 
 function formatTime(seconds) {
@@ -517,7 +626,9 @@ export function renderPlayer() {
     levelFill.style.transform = `scaleY(${canChange ? value : 1})`;
     // iPadOS only lets the app change the sound of videos it reads itself
     // (downloads and repackaged MKVs). Say so rather than doing nothing.
-    levelText.textContent = canChange ? levelPercent(value) : "Use the iPad's volume buttons";
+    levelText.textContent = canChange
+      ? levelPercent(value)
+      : `Use the ${thisDevice()}'s volume buttons`;
     levelBadge.classList.add("is-on");
   }
   function hideLevel(delay = 600) {
@@ -643,6 +754,7 @@ export function renderPlayer() {
     // A tap lets the app's own sound control start, so a volume swipe
     // afterwards changes the sound straight away (iPad only).
     if (pref("pb.swipeLevels", true)) volume.prepare();
+    if (retryOnTap) enterAndroidLandscape();
     if (suppressClick) {
       suppressClick = false;
       return;
@@ -2469,7 +2581,7 @@ export function renderPlayer() {
       failing = true;
       clearWatch();
       showError(
-        "This download isn't on this iPad any more. iPadOS may have cleared it to make room."
+        `This download isn't on this ${thisDevice()} any more. ${clearedBy()} may have cleared it to make room.`
       );
       return;
     }
@@ -2503,7 +2615,7 @@ export function renderPlayer() {
         if (stale()) return;
         remuxNote = errorText(error);
         if (error?.kind === "unsupported" || forceRemux) {
-          cantPlay(error?.message || "This download can't play on this iPad.");
+          cantPlay(error?.message || `This download can't play on this ${thisDevice()}.`);
           return;
         }
       }
@@ -3122,7 +3234,12 @@ export function renderPlayer() {
 
   return {
     el: root,
+    // In the page now, so Android phones can go full screen and sideways.
+    onShow() {
+      enterAndroidLandscape();
+    },
     destroy() {
+      leaveAndroidLandscape(root);
       watchTracker.pause();
       save(true);
       settleProgress();
