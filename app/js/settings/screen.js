@@ -7,6 +7,7 @@ import { avatarEl } from "../tabbar.js";
 import { openSheet, optionList, toast } from "../sheet.js";
 import { listCatalogs } from "../addons.js";
 import { sectionAddons } from "../screens/profile.js";
+import { openShareSetup } from "../setupShare.js";
 import { pref, setPref, clearPrefs, allPrefs, importPrefs } from "../prefs.js";
 import { CATEGORIES, PAGES, THEMES } from "./schema.js";
 import { account, pushCollections, CLOUD_PREFIX, syncStatus } from "../services/nuvioAccount.js";
@@ -358,6 +359,9 @@ function runAction(id, ctx) {
       break;
     case "deleteProfile":
       confirmDeleteProfile();
+      break;
+    case "shareSetup":
+      openShareSetup();
       break;
     case "reset":
       confirmReset();
@@ -946,6 +950,15 @@ export function renderSettings([initial] = []) {
               h("span.profile-hero-name", {}, store.activeProfile()?.name || ""),
               h("span.settings-sub", {}, acct ? acct.email || "Nuvio account" : "Not signed in")
             ),
+            icon("chevronRight", 22)
+          )
+        : null,
+      phone && !target
+        ? h(
+            "button.settings-nav-item.is-share",
+            { type: "button", onclick: () => openShareSetup() },
+            h("span.settings-nav-icon", {}, icon("link", 20)),
+            h("span.settings-nav-label", {}, "Share With a Friend"),
             icon("chevronRight", 22)
           )
         : null,

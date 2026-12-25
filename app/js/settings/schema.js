@@ -137,6 +137,13 @@ export const CATEGORIES = [
         icon: null
       },
       {
+        t: "action",
+        id: "shareSetup",
+        title: "Share With a Friend",
+        sub: "Send a link with your add-ons and settings to a friend's phone.",
+        danger: false
+      },
+      {
         t: "nav",
         page: "profiles",
         title: "Switch Profile",
