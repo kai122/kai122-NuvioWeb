@@ -22,6 +22,18 @@ import {
   codecName,
   MIN_VIDEO_BYTES
 } from "./downloadsCore.js";
+import { deviceLabel } from "./castCore.js";
+
+// What to call this device in messages ("iPad", "phone", ...). Workers have
+// navigator too.
+function thisDevice() {
+  try {
+    const nav = typeof navigator === "undefined" ? null : navigator;
+    return deviceLabel(nav?.userAgent, false, nav?.maxTouchPoints);
+  } catch (_) {
+    return "device";
+  }
+}
 
 const PROGRESS_EVERY_MS = 400;
 const FLUSH_EVERY_BYTES = 32 * 1024 * 1024;
@@ -132,7 +144,10 @@ async function run({ id, urls, block = [] }) {
     try {
       handle = await file.createSyncAccessHandle();
     } catch (_) {
-      throw new DownloadError("storage", "This iPad's browser can't save files for the app.");
+      throw new DownloadError(
+        "storage",
+        `This ${thisDevice()}'s browser can't save files for the app.`
+      );
     }
     let offset = handle.getSize();
     let codec = "";
@@ -202,7 +217,10 @@ async function run({ id, urls, block = [] }) {
           handle.write(value, { at: offset });
         } catch (error) {
           if (error?.name === "QuotaExceededError")
-            throw new DownloadError("space", "There's no more room on this iPad for downloads.");
+            throw new DownloadError(
+              "space",
+              `There's no more room on this ${thisDevice()} for downloads.`
+            );
           throw error;
         }
         offset += value.byteLength;

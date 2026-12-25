@@ -22,6 +22,7 @@
 import { h, icon, safeHttpUrl, fill } from "./dom.js";
 import { openSheet, toast } from "./sheet.js";
 import { pref } from "./prefs.js";
+import { deviceLabel } from "./castCore.js";
 import { fetchStreams, fetchSubtitles, fetchMeta } from "./addons.js";
 import { isActionStream, choiceFor } from "./streamlist.js";
 import { relayed, DEFAULT_STREAM_RELAY } from "./remux.js";
@@ -375,7 +376,9 @@ function resetForNewSource(entry, error = "") {
   delete entry.pictureSubs;
 }
 
-const deviceWord = () => (/iPhone/i.test(navigator.userAgent || "") ? "iPhone" : "iPad");
+// What to call this device in messages: "iPad", "iPhone", "phone", "tablet"
+// or "computer".
+export const deviceWord = () => deviceLabel(navigator.userAgent, false, navigator.maxTouchPoints);
 
 function label(entry) {
   return entry.season != null && entry.season !== ""

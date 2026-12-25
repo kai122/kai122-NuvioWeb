@@ -1,11 +1,19 @@
 // Home Screen app: opened from its icon, Nuvio runs full screen with no
-// Safari bars, like an installed app. Websites can't add themselves to the
-// Home Screen on iPad, so in Safari we show a short guide once in a while.
+// browser bars, like an installed app. Websites can't add themselves to the
+// Home Screen on iPhone and iPad, so in Safari we show a short guide once in a
+// while. On Android (Chrome, Samsung Internet) the browser can install Nuvio
+// itself: we keep its install prompt and offer it from a banner and the guide.
 import { h, icon } from "./dom.js";
-import { openSheet } from "./sheet.js";
+import { openSheet, toast } from "./sheet.js";
 
 const DISMISS_KEY = "nuvioTouch.installDismissed";
 const DISMISS_DAYS = 14;
+const ANDROID_FALLBACK_MS = 4000;
+const PITCH = "Add it to your home screen to open full screen, like an app.";
+
+// The browser's saved install prompt (Android Chrome, Samsung Internet, desktop
+// Chrome/Edge). It can be shown only once, so it is cleared after use.
+let installEvent = null;
 
 export function isStandalone() {
   return (
@@ -19,6 +27,14 @@ export function isStandalone() {
 function isAppleTouch() {
   const ua = navigator.userAgent || "";
   return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+
+function isAndroid() {
+  return /Android/.test(navigator.userAgent || "");
+}
+
+function isSamsungInternet() {
+  return /SamsungBrowser/.test(navigator.userAgent || "");
 }
 
 function shareIcon(size = 20) {
@@ -48,61 +64,129 @@ function step(n, ...text) {
   );
 }
 
+function appleSteps() {
+  return [
+    step(
+      1,
+      "Tap ",
+      shareIcon(18),
+      h("b", {}, " Share"),
+      " at the top of Safari (next to the address)."
+    ),
+    step(2, "Scroll down and tap ", h("b", {}, "Add to Home Screen"), "."),
+    step(
+      3,
+      "If you see ",
+      h("b", {}, "Open as Web App"),
+      ", leave it on. Tap ",
+      h("b", {}, "Add"),
+      "."
+    ),
+    step(4, "Open ", h("b", {}, "Nuvio"), " from your Home Screen.")
+  ];
+}
+
+function samsungSteps() {
+  return [
+    step(
+      1,
+      "Tap the menu ",
+      h("b", {}, "☰"),
+      " (three lines, bottom right). If you see an install icon in the address bar, you can tap that instead."
+    ),
+    step(2, "Tap ", h("b", {}, "Add page to"), ", then ", h("b", {}, "Home screen"), "."),
+    step(3, "Tap ", h("b", {}, "Add"), ", then open ", h("b", {}, "Nuvio"), " from its icon.")
+  ];
+}
+
+function chromeAndroidSteps() {
+  return [
+    step(1, "Tap ", h("b", {}, "⋮"), " (top right of Chrome)."),
+    step(2, "Tap ", h("b", {}, "Add to Home screen"), " or ", h("b", {}, "Install app"), "."),
+    step(3, "Tap ", h("b", {}, "Install"), ", then open ", h("b", {}, "Nuvio"), " from its icon.")
+  ];
+}
+
+function otherSteps() {
+  return [
+    step(1, "Open your browser's menu."),
+    step(2, "Choose ", h("b", {}, "Install app"), " or ", h("b", {}, "Add to Home Screen"), "."),
+    step(3, "Open ", h("b", {}, "Nuvio"), " from its icon.")
+  ];
+}
+
+function guideNote(apple, android) {
+  if (apple) {
+    return "The Home Screen app keeps its own data, separate from Safari. Open Settings → Account there and sign in with Nuvio to bring your profiles, add-ons, library and progress across.";
+  }
+  if (android) {
+    return "The installed app shares this browser's data, so the profiles and add-ons already on this phone come with it.";
+  }
+  return "The installed app uses this browser's data, so your profiles and add-ons come with it.";
+}
+
+// Show the browser's own install dialog. Resolves true when the user installed.
+async function promptInstall() {
+  const event = installEvent;
+  if (!event) return false;
+  installEvent = null; // a prompt can only be shown once
+  try {
+    await event.prompt();
+    const choice = await event.userChoice;
+    if (choice?.outcome === "accepted") {
+      removeBanner();
+      return true;
+    }
+    rememberDismissed();
+    removeBanner();
+  } catch (_) {
+    // The browser refused (prompt already used); fall back to the steps.
+    openInstallGuide();
+  }
+  return false;
+}
+
 export function openInstallGuide() {
   const apple = isAppleTouch();
-  openSheet({
-    title: "Add Nuvio to your Home Screen",
+  const android = !apple && isAndroid();
+  let steps = otherSteps();
+  if (apple) steps = appleSteps();
+  else if (android) steps = isSamsungInternet() ? samsungSteps() : chromeAndroidSteps();
+
+  let sheet = null;
+  const installNow = installEvent
+    ? h(
+        "button.pill-button",
+        {
+          type: "button",
+          onclick: () => {
+            sheet?.close();
+            promptInstall();
+          }
+        },
+        "Install now"
+      )
+    : null;
+  sheet = openSheet({
+    title: "Add Nuvio to your home screen",
     content: h(
       "div.form.install-guide",
       {},
-      h(
-        "p.form-hint",
-        {},
-        "Nuvio then opens from its own icon, full screen with no browser bars, like an app."
-      ),
-      h(
-        "ol.install-steps",
-        {},
-        apple
-          ? [
-              step(
-                1,
-                "Tap ",
-                shareIcon(18),
-                h("b", {}, " Share"),
-                " at the top of Safari (next to the address)."
-              ),
-              step(2, "Scroll down and tap ", h("b", {}, "Add to Home Screen"), "."),
-              step(
-                3,
-                "If you see ",
-                h("b", {}, "Open as Web App"),
-                ", leave it on. Tap ",
-                h("b", {}, "Add"),
-                "."
-              ),
-              step(4, "Open ", h("b", {}, "Nuvio"), " from your Home Screen.")
-            ]
-          : [
-              step(1, "Open your browser's menu."),
-              step(
-                2,
-                "Choose ",
-                h("b", {}, "Install app"),
-                " or ",
-                h("b", {}, "Add to Home Screen"),
-                "."
-              ),
-              step(3, "Open ", h("b", {}, "Nuvio"), " from its icon.")
-            ]
-      ),
-      h(
-        "p.form-hint.install-note",
-        {},
-        "The Home Screen app keeps its own data, separate from Safari. Open Settings → Account there and sign in with Nuvio to bring your profiles, add-ons, library and progress across."
-      )
+      h("p.form-hint", {}, PITCH),
+      installNow,
+      installNow ? h("p.form-hint", {}, "Or add it yourself:") : null,
+      h("ol.install-steps", {}, steps),
+      h("p.form-hint.install-note", {}, guideNote(apple, android))
     )
   });
+}
+
+function rememberDismissed() {
+  try {
+    localStorage.setItem(DISMISS_KEY, String(Date.now()));
+  } catch (_) {
+    /* ignore */
+  }
 }
 
 function dismissedRecently() {
@@ -114,8 +198,25 @@ function dismissedRecently() {
   }
 }
 
-function showBanner() {
-  if (document.querySelector(".install-banner")) return;
+function removeBanner() {
+  const banner = document.querySelector(".install-banner");
+  if (!banner) return;
+  banner.classList.add("is-leaving");
+  setTimeout(() => banner.remove(), 250);
+}
+
+function canOfferBanner() {
+  return !isStandalone() && !dismissedRecently();
+}
+
+// mode "install": the button opens the browser's install dialog.
+// mode "guide": the button opens the step-by-step guide.
+function showBanner(mode = "guide") {
+  const existing = document.querySelector(".install-banner");
+  if (existing) {
+    if (existing.dataset.mode === mode || mode === "guide") return;
+    existing.remove(); // swap a guide banner for the one-tap install banner
+  }
   const banner = h(
     "div.install-banner",
     { role: "region", "aria-label": "Install Nuvio" },
@@ -124,18 +225,22 @@ function showBanner() {
       "div.install-banner-text",
       {},
       h("div.install-banner-title", {}, "Get the Nuvio app"),
-      h("div.install-banner-sub", {}, "Add it to your Home Screen to open full screen.")
+      h("div.install-banner-sub", {}, PITCH)
     ),
     h(
       "button.pill-button.install-banner-how",
       {
         type: "button",
         onclick: () => {
+          if (mode === "install" && installEvent) {
+            promptInstall();
+            return;
+          }
           close();
           openInstallGuide();
         }
       },
-      "Show me"
+      mode === "install" ? "Install" : "Show me"
     ),
     h(
       "button.round-button.install-banner-close",
@@ -143,12 +248,9 @@ function showBanner() {
       icon("close", 18)
     )
   );
+  banner.dataset.mode = mode;
   function close() {
-    try {
-      localStorage.setItem(DISMISS_KEY, String(Date.now()));
-    } catch (_) {
-      /* ignore */
-    }
+    rememberDismissed();
     banner.classList.add("is-leaving");
     setTimeout(() => banner.remove(), 250);
   }
@@ -160,6 +262,19 @@ function showBanner() {
 export function setupAppMode() {
   const standalone = isStandalone();
   document.documentElement.classList.toggle("is-standalone", !!standalone);
+
+  // Android Chrome / Samsung Internet: keep the browser's install prompt so we
+  // can offer it from our own banner and the guide.
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installEvent = event;
+    if (canOfferBanner()) showBanner("install");
+  });
+  window.addEventListener("appinstalled", () => {
+    installEvent = null;
+    removeBanner();
+    toast("Nuvio is installed. Open it from your home screen.");
+  });
 
   if (
     "serviceWorker" in navigator &&
@@ -177,6 +292,12 @@ export function setupAppMode() {
   navigator.storage?.persist?.().catch(() => {});
 
   if (!standalone && isAppleTouch() && !dismissedRecently()) {
-    setTimeout(showBanner, 2500);
+    setTimeout(() => showBanner("guide"), 2500);
+  } else if (!standalone && isAndroid()) {
+    // No install prompt from the browser yet (Samsung Internet often keeps it
+    // in its own address bar): offer the steps instead.
+    setTimeout(() => {
+      if (!installEvent && canOfferBanner()) showBanner("guide");
+    }, ANDROID_FALLBACK_MS);
   }
 }
