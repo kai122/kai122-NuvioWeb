@@ -1,5 +1,5 @@
 import { h, icon, safeHttpUrl, fill, img } from "../dom.js";
-import { back } from "../router.js";
+import { back, onRoute, parseRoute } from "../router.js";
 import { store } from "../store.js";
 import { toast } from "../sheet.js";
 import { pref, setPref } from "../prefs.js";
@@ -174,6 +174,7 @@ function lockLandscape() {
 
 function enterAndroidLandscape() {
   retryOnTap = false;
+  exitAfterStreams = false;
   try {
     if (!isAndroidPhone() || !pref("pb.androidLandscape", true)) return;
     if (fullscreenElement()) {
@@ -203,6 +204,40 @@ function enterAndroidLandscape() {
   }
 }
 
+function exitAndroidLandscape() {
+  try {
+    if (orientationLocked) screen.orientation?.unlock?.();
+    orientationLocked = false;
+    if (autoFullscreen && fullscreenElement()) {
+      const exit = document.exitFullscreen
+        ? document.exitFullscreen()
+        : document.webkitExitFullscreen?.();
+      exit?.catch?.(() => {});
+    }
+    autoFullscreen = false;
+  } catch (_) {
+    autoFullscreen = false;
+    orientationLocked = false;
+  }
+}
+
+// Going on to the next episode passes through its source list, which then
+// opens the player again by itself: full screen stays on until that list is
+// left for anything but the player (a tap needed to go full screen again,
+// and auto-play has none).
+let exitAfterStreams = false;
+let watchingRoutes = false;
+function exitWhenStreamsLeft() {
+  exitAfterStreams = true;
+  if (watchingRoutes) return;
+  watchingRoutes = true;
+  onRoute((route) => {
+    if (!exitAfterStreams || route.name === "streams") return;
+    exitAfterStreams = false;
+    if (route.name !== "play") exitAndroidLandscape();
+  });
+}
+
 // After the player closes: back to normal, unless another player (the next
 // episode) has already taken its place.
 function leaveAndroidLandscape(closing) {
@@ -211,15 +246,11 @@ function leaveAndroidLandscape(closing) {
     try {
       const players = document.querySelectorAll(".screen-player");
       if (Array.from(players).some((el) => el !== closing)) return;
-      if (orientationLocked) screen.orientation?.unlock?.();
-      orientationLocked = false;
-      if (autoFullscreen && fullscreenElement()) {
-        const exit = document.exitFullscreen
-          ? document.exitFullscreen()
-          : document.webkitExitFullscreen?.();
-        exit?.catch?.(() => {});
+      if (parseRoute().name === "streams" && (autoFullscreen || orientationLocked)) {
+        exitWhenStreamsLeft();
+        return;
       }
-      autoFullscreen = false;
+      exitAndroidLandscape();
     } catch (_) {
       autoFullscreen = false;
       orientationLocked = false;
@@ -539,6 +570,9 @@ export function renderPlayer() {
         () => {
           expanded = !expanded;
           renderToolbar();
+          // On a phone held upright the toolbar scrolls: show the buttons
+          // that just appeared (and Fewer controls) rather than the first.
+          toolbar.scrollLeft = expanded ? toolbar.scrollWidth : 0;
           wake();
         }
       )
@@ -1023,9 +1057,30 @@ export function renderPlayer() {
   }
 
   function toggleFullscreen() {
-    const active = document.fullscreenElement || document.webkitFullscreenElement;
-    if (active) (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
-    else (root.requestFullscreen || root.webkitRequestFullscreen)?.call(root);
+    try {
+      const active = document.fullscreenElement || document.webkitFullscreenElement;
+      // Android phones: the whole page again, sideways, as when the player
+      // opened (so the next episode stays full screen too).
+      const target = isAndroidPhone() ? document.documentElement : root;
+      const request = active
+        ? (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)
+        : (target.requestFullscreen || target.webkitRequestFullscreen)?.call(target);
+      if (!active && isAndroidPhone()) {
+        if (request && typeof request.then === "function") {
+          request.then(
+            () => {
+              autoFullscreen = true;
+              lockLandscape();
+            },
+            () => {}
+          );
+        }
+      } else {
+        request?.catch?.(() => {});
+      }
+    } catch (_) {
+      /* not available */
+    }
   }
 
   // --- Panels ---------------------------------------------------------------------

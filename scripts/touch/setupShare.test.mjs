@@ -204,3 +204,34 @@ test("a #setup= link is kept and taken out of the address as the app opens", asy
   assert.equal(saved["nuvioTouch.pendingSetup"], code);
   assert.deepEqual(calls, ["/app/"]);
 });
+
+// Chat apps can add a full stop or tracking bits after a link: the code is
+// still picked up, and a link with no code left is kept so the app can say it
+// couldn't be read (instead of doing nothing).
+test("a #setup= link with something stuck on the end still works", async () => {
+  const saved = {};
+  globalThis.localStorage = {
+    getItem: (k) => (k in saved ? saved[k] : null),
+    setItem: (k, v) => {
+      saved[k] = String(v);
+    },
+    removeItem: (k) => {
+      delete saved[k];
+    }
+  };
+  const code = await encodeSetup(sample());
+  globalThis.location = { hash: `#setup=${code}.`, pathname: "/app/", search: "" };
+  globalThis.history = {
+    state: null,
+    replaceState: () => {
+      globalThis.location.hash = "";
+    }
+  };
+  await import("../../app/js/setupShare.js?trailing");
+  assert.equal(saved["nuvioTouch.pendingSetup"], code);
+
+  globalThis.location = { hash: "#setup=", pathname: "/app/", search: "" };
+  await import("../../app/js/setupShare.js?empty");
+  assert.equal(saved["nuvioTouch.pendingSetup"], "-");
+  assert.equal(await decodeSetup("-"), null);
+});

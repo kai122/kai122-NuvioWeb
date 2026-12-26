@@ -6,6 +6,18 @@ import { back } from "../router.js";
 import { summarize, formatDuration } from "../smartCore.js";
 import { watchLog, statsEnabled } from "../smart.js";
 import { aiEnabled, getSummary } from "../services/ai.js";
+import { deviceLabel } from "../castCore.js";
+import { isTvMode } from "../tvCore.js";
+
+// Watch time is counted on each device; a Nuvio account profile also adds up
+// its other devices (companionSync.js keeps them in "watchLogOthers").
+function whereCounted() {
+  const others = store.readForProfile(store.activeProfileId, "watchLogOthers", null);
+  const device = deviceLabel(navigator.userAgent, isTvMode(), navigator.maxTouchPoints);
+  return others && typeof others === "object" && Object.keys(others).length
+    ? "Your other devices signed in to this Nuvio account count too."
+    : `Counts what this profile watches on this ${device}. Sign in to a Nuvio account to add up your other devices too.`;
+}
 
 function tile(label, value, sub) {
   return h(
@@ -79,6 +91,24 @@ function topShows(list) {
   );
 }
 
+const summaryKey = () => `nuvioTouch.aiSummary.${store.activeProfileId}`;
+
+function readSavedSummary() {
+  try {
+    return JSON.parse(localStorage.getItem(summaryKey()) || "null");
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveSummary(value) {
+  try {
+    localStorage.setItem(summaryKey(), JSON.stringify(value));
+  } catch (_) {
+    /* storage full: ask again next time */
+  }
+}
+
 function aiSummary(summary) {
   if (!aiEnabled() || summary.monthSeconds < 600) return null;
   const out = h("p.stat-ai-text");
@@ -90,18 +120,29 @@ function aiSummary(summary) {
         button.disabled = true;
         out.textContent = "Thinking…";
         const busiest = [...summary.parts].sort((a, b) => b.seconds - a.seconds)[0];
+        const stats = {
+          weekMinutes: Math.round(summary.weekSeconds / 60),
+          monthMinutes: Math.round(summary.monthSeconds / 60),
+          episodes: summary.episodes30,
+          movies: summary.movies30,
+          streak: summary.streak,
+          top: summary.topShows.map((s) => s.name),
+          genres: summary.genres.map((g) => g.name),
+          busiest: busiest?.seconds ? busiest.name.toLowerCase() : ""
+        };
+        // The same numbers get the same sentence: a second tap doesn't spend
+        // the AI's small shared daily allowance again.
+        const key = JSON.stringify(stats);
+        const saved = readSavedSummary();
+        if (saved?.key === key && saved.text) {
+          out.textContent = saved.text;
+          button.disabled = false;
+          return;
+        }
         try {
-          const text = await getSummary({
-            weekMinutes: Math.round(summary.weekSeconds / 60),
-            monthMinutes: Math.round(summary.monthSeconds / 60),
-            episodes: summary.episodes30,
-            movies: summary.movies30,
-            streak: summary.streak,
-            top: summary.topShows.map((s) => s.name),
-            genres: summary.genres.map((g) => g.name),
-            busiest: busiest?.seconds ? busiest.name.toLowerCase() : ""
-          });
+          const text = await getSummary(stats);
           out.textContent = text || "No summary came back. Try again later.";
+          if (text) saveSummary({ key, text });
         } catch (err) {
           out.textContent = err?.message || "The AI couldn't be reached.";
         }
@@ -176,7 +217,7 @@ function body() {
       ? h(
           "p.page-note",
           {},
-          `Counting since ${new Date(`${summary.trackingSince}T12:00:00`).toLocaleDateString()}. Signed in to your Nuvio account, your other devices count too.`
+          `Counting since ${new Date(`${summary.trackingSince}T12:00:00`).toLocaleDateString()}. ${whereCounted()}`
         )
       : null
   );

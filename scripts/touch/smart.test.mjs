@@ -9,7 +9,8 @@ import {
   summarize,
   formatDuration,
   tasteList,
-  localDay
+  localDay,
+  picksStillFit
 } from "../../app/js/smartCore.js";
 
 const DAY = 86400000;
@@ -167,4 +168,25 @@ test("taste list puts most-watched first, then recent and saved, without repeats
   );
   assert.deepEqual(out[1], { t: "Less", k: "tv", y: "2020" });
   assert.equal(out[3].k, "movie");
+});
+
+test("picksStillFit keeps a day's picks when only the order of shows changed", () => {
+  const items = [{ name: "Dark" }];
+  const cached = { at: now - 3600000, names: ["a", "b", "c", "d", "e", "f", "g", "h"], items };
+  assert.equal(picksStillFit(cached, ["h", "g", "f", "e", "d", "c", "b", "a"], now), true);
+  // One show swapped out of eight: still close enough.
+  assert.equal(picksStillFit(cached, ["a", "b", "c", "d", "e", "f", "g", "z"], now), true);
+  // Three swapped: new picks.
+  assert.equal(picksStillFit(cached, ["a", "b", "c", "d", "e", "x", "y", "z"], now), false);
+  // A day old: new picks.
+  assert.equal(picksStillFit({ ...cached, at: now - DAY - 1 }, cached.names, now), false);
+});
+
+test("picksStillFit asks again when a new viewer adds a show", () => {
+  const cached = { at: now - 60000, names: ["a", "b"], items: [] };
+  assert.equal(picksStillFit(cached, ["b", "a"], now), true);
+  assert.equal(picksStillFit(cached, ["a", "b", "c"], now), false);
+  // Old caches (no names kept) and missing ones: ask.
+  assert.equal(picksStillFit({ at: now, sig: "a|b", items: [] }, ["a", "b"], now), false);
+  assert.equal(picksStillFit(null, ["a"], now), false);
 });
