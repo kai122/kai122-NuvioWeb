@@ -125,10 +125,10 @@ function playChannel(channel, checks, nowTitle = "") {
   });
 }
 
-// The guide's logo first (served by the guide's own site, which loads
-// everywhere), then the list's; the name shows when neither loads.
+// The list's logo first (a plain logo), then the guide's (often a poster),
+// and the name when neither loads.
 function logoTile(channel, guideLogo) {
-  const urls = [guideLogo, channel.logo].filter(Boolean);
+  const urls = [channel.logo, guideLogo].filter(Boolean);
   const image = urls.length ? img(urls[0], "live-logo-img", "") : null;
   if (image && urls[1])
     image.addEventListener(
