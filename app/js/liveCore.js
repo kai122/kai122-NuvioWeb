@@ -109,14 +109,17 @@ export function decodeXml(text) {
   });
 }
 
-// The guide's channels (id to names) and programmes (id to a list sorted by
+// The guide's channels (id to names, id to logo) and programmes (id to a list sorted by
 // start). Only programmes ending after `from` and starting before `to` are
 // kept, and only for the wanted ids when a set is given.
 export function parseXmltv(text, { wanted = null, from = -Infinity, to = Infinity } = {}) {
   const src = String(text || "");
   const names = {};
+  const icons = {};
   for (const m of src.matchAll(/<channel\s+id="([^"]*)"[^>]*>([\s\S]*?)<\/channel>/g)) {
     const id = decodeXml(m[1]);
+    const icon = /<icon\s+src="([^"]+)"/.exec(m[2]);
+    if (icon && /^https:\/\//.test(decodeXml(icon[1]))) icons[id] = decodeXml(icon[1]);
     names[id] = [...m[2].matchAll(/<display-name[^>]*>([\s\S]*?)<\/display-name>/g)].map((d) =>
       decodeXml(d[1]).trim()
     );
@@ -141,7 +144,7 @@ export function parseXmltv(text, { wanted = null, from = -Infinity, to = Infinit
     });
   }
   for (const list of Object.values(programmes)) list.sort((a, b) => a.start - b.start);
-  return { names, programmes };
+  return { names, icons, programmes };
 }
 
 // What's on now and next from a sorted list of programmes.

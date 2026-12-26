@@ -175,7 +175,14 @@ test("parseXmltv keeps only wanted channels when a set is given", () => {
   assert.deepEqual(Object.keys(programmes), ["rb&tv"]);
   // Names are still all read.
   assert.ok(names["fifa.plus"]);
-  assert.deepEqual(parseXmltv(""), { names: {}, programmes: {} });
+  assert.deepEqual(parseXmltv(""), { names: {}, icons: {}, programmes: {} });
+});
+
+test("parseXmltv reads each channel's https logo", () => {
+  const xml =
+    '<tv><channel id="a"><display-name>A</display-name><icon src="https://x.example/a.png"/></channel>' +
+    '<channel id="b"><display-name>B</display-name><icon src="http://x.example/b.png"/></channel></tv>';
+  assert.deepEqual(parseXmltv(xml).icons, { a: "https://x.example/a.png" });
 });
 
 test("nowNext finds what's on now and next", () => {

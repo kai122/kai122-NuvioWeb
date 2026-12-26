@@ -213,7 +213,7 @@
       "collections": [
         "basketball"
       ],
-      "logo": "",
+      "logo": "https://upload.wikimedia.org/wikipedia/en/thumb/d/d2/NBA_TV.svg/960px-NBA_TV.svg.png",
       "owner": "NBA",
       "source": "fast",
       "feed": "Feed made for the US (Tubi)",
@@ -360,7 +360,7 @@
       "collections": [
         "general"
       ],
-      "logo": "https://i.imgur.com/SnZOiER.png",
+      "logo": "https://upload.wikimedia.org/wikipedia/en/thumb/5/53/Stadium_%28sports_network%29_logo.svg/960px-Stadium_%28sports_network%29_logo.svg.png",
       "owner": "Stadium",
       "source": "fast",
       "feed": "Feed made for the US (Samsung TV Plus)",
@@ -393,7 +393,7 @@
       "collections": [
         "general"
       ],
-      "logo": "https://images-0.rakuten.tv/storage/global-live-channel/translation/artwork/30ccc088-dca7-4458-ad5a-328fef06e1ca-width200-quality90.png",
+      "logo": "https://provider-static.plex.tv/epg/cms/production/80fb7204-c306-4759-a0d7-c4e829650c22/StrongmanChampionsLeague_Channel-Logo-Light-1500px.png",
       "owner": "Rights Booster",
       "source": "fast",
       "feed": "Feeds made for the UK and the US",

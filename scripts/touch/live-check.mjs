@@ -122,6 +122,7 @@ async function readGuide(url, from, to) {
   const text = Readable.fromWeb(res.body).pipe(createGunzip());
   text.setEncoding("utf8");
   const names = {};
+  const icons = {};
   const programmes = {};
   let buffer = "";
   const take = (chunk, final) => {
@@ -133,13 +134,14 @@ async function readGuide(url, from, to) {
     const cut = final ? end : buffer.indexOf(">", end) + 1;
     const part = parseXmltv(buffer.slice(0, cut), { from, to });
     Object.assign(names, part.names);
+    Object.assign(icons, part.icons);
     for (const [id, list] of Object.entries(part.programmes)) (programmes[id] ||= []).push(...list);
     buffer = buffer.slice(cut);
   };
   for await (const chunk of text) take(chunk, false);
   take("", true);
   for (const list of Object.values(programmes)) list.sort((a, b) => a.start - b.start);
-  return { names, programmes };
+  return { names, icons, programmes };
 }
 
 async function buildGuide() {
@@ -149,6 +151,7 @@ async function buildGuide() {
     CHANNELS.map((ch) => [ch.id, new Set([ch.name, ...(ch.guideNames || [])].map(guideKey))])
   );
   const guide = {};
+  const logos = {};
   const matched = {};
   for (const url of GUIDES) {
     let data;
@@ -166,6 +169,7 @@ async function buildGuide() {
       );
       if (!hit) continue;
       matched[cid] = `${hit[0]} (${url.split("_ripper_")[1]})`;
+      if (data.icons[hit[0]]) logos[cid] = data.icons[hit[0]];
       guide[cid] = data.programmes[hit[0]]
         .slice(0, 60)
         .map((p) => ({ start: p.start, stop: p.stop, title: p.title, desc: p.desc }));
@@ -181,7 +185,7 @@ async function buildGuide() {
     }
   }
   for (const ch of CHANNELS) console.log(`guide ${ch.name}: ${matched[ch.id] || "none"}`);
-  return guide;
+  return { guide, logos };
 }
 
 mkdirSync(out, { recursive: true });
@@ -192,12 +196,16 @@ writeFileSync(
   JSON.stringify({ checkedAt, from: "GitHub's servers in the US", channels })
 );
 let guide = {};
+let logos = {};
 try {
-  guide = await buildGuide();
+  ({ guide, logos } = await buildGuide());
 } catch (error) {
   console.log(`guide failed: ${error.message}`);
 }
-writeFileSync(join(out, "guide.json"), JSON.stringify({ builtAt: checkedAt, channels: guide }));
+writeFileSync(
+  join(out, "guide.json"),
+  JSON.stringify({ builtAt: checkedAt, channels: guide, logos })
+);
 const working = Object.values(channels).filter((c) => c.ok).length;
 console.log(
   `${working} of ${CHANNELS.length} channels work; guide for ${Object.keys(guide).length}`
