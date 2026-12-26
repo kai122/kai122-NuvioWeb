@@ -7,12 +7,33 @@ import { store } from "../store.js";
 import { rowSection } from "../components.js";
 import { tmdbAvailable, searchTmdb, tmdbRecommendations } from "../services/tmdb.js";
 import { aiEnabled, getPicks } from "../services/ai.js";
-import { tasteList } from "../smartCore.js";
+import { tasteList, picksStillFit } from "../smartCore.js";
 import { watchLog } from "../smart.js";
 import { openTmdbTitle } from "./detail.js";
 
-const DAY_MS = 86400000;
+// After the AI fails (often its shared free daily allowance used up), every
+// profile on this device leaves it alone for a while instead of asking again
+// on each launch.
+const AI_PAUSE_MS = 3 * 3600000;
+const PAUSE_KEY = "nuvioTouch.aiPicksPausedAt";
 const cacheKey = () => `nuvioTouch.aiPicks.${store.activeProfileId}`;
+
+function aiPaused() {
+  try {
+    const at = Number(localStorage.getItem(PAUSE_KEY)) || 0;
+    return at > 0 && Date.now() - at < AI_PAUSE_MS;
+  } catch (_) {
+    return false;
+  }
+}
+
+function pauseAi() {
+  try {
+    localStorage.setItem(PAUSE_KEY, String(Date.now()));
+  } catch (_) {
+    /* storage blocked: ask again next time */
+  }
+}
 
 function readCache() {
   try {
@@ -99,21 +120,20 @@ export async function picksSection() {
   const likes = tasteList({ log: watchLog(), library: store.library(), extra });
   if (likes.length < 2) return null;
 
-  const signature = likes
-    .slice(0, 8)
-    .map((l) => l.t)
-    .join("|");
+  const names = likes.slice(0, 8).map((l) => l.t.toLowerCase());
   const cached = readCache();
-  let items =
-    cached && cached.sig === signature && Date.now() - cached.at < DAY_MS ? cached.items : null;
+  let items = picksStillFit(cached, names) ? cached.items : null;
   if (!items) {
-    try {
-      items = await fromAi(likes, known);
-    } catch (_) {
-      items = [];
+    items = [];
+    if (!aiPaused()) {
+      try {
+        items = await fromAi(likes, known);
+      } catch (_) {
+        pauseAi();
+      }
     }
     if (items.length < 4) items = [...items, ...(await fromTmdb(likes).catch(() => []))];
-    if (items.length) writeCache({ sig: signature, at: Date.now(), items: items.slice(0, 20) });
+    if (items.length) writeCache({ names, at: Date.now(), items: items.slice(0, 20) });
   }
 
   const seenNames = new Set(known.map((k) => String(k.name).toLowerCase()));

@@ -760,11 +760,11 @@ function customAbout() {
       h("div.muted", {}, `Version ${VERSION}`),
       h("div.muted", {}, "Made with ❤️ by Tapframe and friends"),
       isStandalone()
-        ? h("div.muted.set-about-mode", {}, "Running as a Home Screen app")
+        ? h("div.muted.set-about-mode", {}, "Running as an app from your home screen")
         : h(
             "button.pill-button.set-about-install",
             { type: "button", onclick: () => openInstallGuide() },
-            "Add to Home Screen"
+            "Add to home screen"
           )
     )
   ];
@@ -959,6 +959,17 @@ export function renderSettings([initial] = []) {
             { type: "button", onclick: () => openShareSetup() },
             h("span.settings-nav-icon", {}, icon("link", 20)),
             h("span.settings-nav-label", {}, "Share With a Friend"),
+            icon("chevronRight", 22)
+          )
+        : null,
+      // Add-ons sit three levels down (Media → Content & Discovery → Addons); a
+      // shortcut here so they're easy to find on a phone.
+      phone && !target
+        ? h(
+            "button.settings-nav-item.is-addons",
+            { type: "button", onclick: () => navigate("profile/addons") },
+            h("span.settings-nav-icon", {}, icon("puzzle", 20)),
+            h("span.settings-nav-label", {}, "Add-ons"),
             icon("chevronRight", 22)
           )
         : null,

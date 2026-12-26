@@ -1577,7 +1577,8 @@ img.is-broken {
 .player-top {
   position: absolute;
   top: calc(16px + var(--safe-top));
-  right: 24px;
+  /* Clear of a phone's camera hole when it's held sideways. */
+  right: max(24px, env(safe-area-inset-right, 0px));
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1673,8 +1674,8 @@ img.is-broken {
 
 .player-bottom {
   position: absolute;
-  left: 30px;
-  right: 30px;
+  left: max(30px, env(safe-area-inset-left, 0px));
+  right: max(30px, env(safe-area-inset-right, 0px));
   bottom: calc(30px + var(--safe-bottom));
 }
 
@@ -1868,7 +1869,7 @@ img.is-broken {
 .player-unlock {
   position: absolute;
   top: calc(16px + var(--safe-top));
-  right: 24px;
+  right: max(24px, env(safe-area-inset-right, 0px));
   z-index: 4;
   display: none;
   align-items: center;
@@ -4993,6 +4994,33 @@ html.is-standalone body {
   }
 }
 
+/* Phones held upright (a Galaxy S25 is 384 wide): the toolbar and the time
+   don't fit on one line, so the time goes on its own line above, and the
+   toolbar scrolls sideways when More controls opens instead of running off
+   the screen. */
+@media (max-width: 500px) and (orientation: portrait) {
+  .player-toolbar-row {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .player-time-pill {
+    order: -1;
+    margin-left: auto;
+  }
+  .player-toolbar {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .player-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .player-toolbar .player-icon {
+    flex-shrink: 0;
+  }
+}
+
 /* --- Scrolling performance ----------------------------------------------------
    Rows that are off the screen are neither laid out nor painted (Safari 18+),
    which is most of what makes a long Home scroll like the native app. The
@@ -5523,6 +5551,9 @@ html.is-standalone body {
   white-space: normal;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  /* Two lines kept for every card, so one-line reasons don't lift a poster. */
+  line-height: 1.3;
+  min-height: 2.6em;
 }
 
 /* --- Stats ------------------------------------------------------------------- */

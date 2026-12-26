@@ -11,6 +11,7 @@
 import { h } from "./dom.js";
 import { store, DEFAULT_ADDONS } from "./store.js";
 import { allPrefs, importPrefs } from "./prefs.js";
+import { loadAllAddons } from "./addons.js";
 import { openSheet, toast } from "./sheet.js";
 import {
   KEY_PREF,
@@ -25,7 +26,10 @@ import {
 export { carriesLogin, cleanSetup, decodeSetup, encodeSetup, hostOf } from "./setupShareCore.js";
 
 const PENDING_KEY = "nuvioTouch.pendingSetup";
-const HASH_RE = /^#setup=([A-Za-z0-9_-]{2,60000})$/;
+// Chat apps sometimes stick a full stop, a bracket or tracking bits on the end
+// of a link: only the code itself is kept. A link with no code left is still
+// taken (and reported as unreadable) rather than silently ignored.
+const HASH_RE = /^#setup=([A-Za-z0-9_-]{0,60000})/;
 
 // --- Picking a link up as the app opens ------------------------------------------------
 
@@ -33,7 +37,7 @@ function capture() {
   const match = String(location.hash || "").match(HASH_RE);
   if (!match) return false;
   try {
-    localStorage.setItem(PENDING_KEY, match[1]);
+    localStorage.setItem(PENDING_KEY, match[1] || "-");
   } catch (_) {
     /* storage blocked: nothing to offer */
   }
@@ -171,8 +175,10 @@ export function openShareSetup(addons) {
     return;
   }
   const disabled = [...store.disabledAddons()].filter((u) => urls.includes(u));
-  const nameOf = (url) => addons?.find((a) => a.url === url)?.manifest?.name || hostOf(url);
-  const withLogins = urls.filter(carriesLogin).map(nameOf);
+  const nameOf = (url, list = addons) =>
+    list?.find((a) => a.url === url)?.manifest?.name || hostOf(url);
+  const loginUrls = urls.filter(carriesLogin);
+  const withLogins = loginUrls.map((url) => nameOf(url));
   const prefs = Object.fromEntries(Object.entries(allPrefs()).filter(([k]) => isSharedPref(k)));
   const keyNames = Object.keys(prefs).filter((k) => KEY_PREF.test(k) && prefs[k]);
   let includeKeys = keyNames.length > 0;
@@ -220,6 +226,17 @@ export function openShareSetup(addons) {
       )
     : null;
 
+  // Opened from the Profile page, the add-ons' names aren't known yet: show
+  // the sites first, then the names once the (usually cached) manifests load.
+  const loginNames = h("span.setup-share-names", {}, withLogins.join(", "));
+  if (!addons && loginUrls.length) {
+    loadAllAddons()
+      .then((list) => {
+        loginNames.textContent = loginUrls.map((url) => nameOf(url, list)).join(", ");
+      })
+      .catch(() => {});
+  }
+
   const status = h("div.form-hint.setup-share-status");
   let linkBox = null;
   function showLinkBox(text) {
@@ -258,7 +275,7 @@ export function openShareSetup(addons) {
             "p.form-hint.setup-share-warn",
             {},
             h("b", {}, "These links carry your own logins: "),
-            withLogins.join(", "),
+            loginNames,
             ". Your friend will stream through your accounts (a Real-Debrid key, for example). Some debrid services block an account that's used in two places at once. Only send it to someone you trust, and not in a group."
           )
         : null,

@@ -236,3 +236,15 @@ export function tasteList({ log, library = [], extra = [], limit = 15 }) {
   library.forEach((x) => push(x.name, x.type, x.year));
   return out;
 }
+
+// Picks stay for a day unless what you watch has really changed: most of the
+// shows they were based on (up to 8, in any order) are still among your top
+// ones. Swapping between two shows reorders Continue Watching, which alone
+// shouldn't spend the AI's small shared daily allowance.
+export function picksStillFit(cached, names, now = Date.now()) {
+  if (!cached || !Array.isArray(cached.items) || now - (cached.at || 0) >= DAY_MS) return false;
+  const before = new Set(Array.isArray(cached.names) ? cached.names : []);
+  if (!before.size) return false;
+  const shared = names.filter((n) => before.has(n)).length;
+  return shared >= Math.min(6, Math.max(names.length, before.size));
+}

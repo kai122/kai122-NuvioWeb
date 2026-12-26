@@ -433,11 +433,12 @@ async function pump() {
         entry.retryAt = Date.now() + 15000;
         entry.error = "Waiting for internet…";
       } else {
+        const what = entry.season != null && entry.season !== "" ? "episode" : "film";
         Object.assign(entry, {
           status: "failed",
           error: result?.any
-            ? `No source that plays on this ${deviceWord()} was found for this episode.`
-            : "No source that can be downloaded was found for this episode."
+            ? `No source that plays on this ${deviceWord()} was found for this ${what}.`
+            : `No source that can be downloaded was found for this ${what}.`
         });
       }
       changed();

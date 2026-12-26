@@ -20,12 +20,23 @@ async function post(path, body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
   try {
-    const response = await fetch(baseUrl() + path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: controller.signal
-    });
+    let response;
+    try {
+      response = await fetch(baseUrl() + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal
+      });
+    } catch (_) {
+      // No internet, or no answer in time: the browser's own wording
+      // ("Failed to fetch", "signal is aborted") means nothing to people.
+      throw new Error(
+        navigator.onLine === false
+          ? "You're offline. Try again when you're connected."
+          : "The AI couldn't be reached. Try again later."
+      );
+    }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `AI ${response.status}`);
     return data;
