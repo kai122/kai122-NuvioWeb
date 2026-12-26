@@ -101,8 +101,8 @@
       "website": "https://www.redbull.com/int-en/discover",
       "language": "en",
       "urls": [
-        "https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8",
-        "https://3ea22335.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWdiX1JlZEJ1bGxUVl9ITFM/playlist.m3u8"
+        "https://3ea22335.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWdiX1JlZEJ1bGxUVl9ITFM/playlist.m3u8",
+        "https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8"
       ]
     },
     {
@@ -120,6 +120,10 @@
       "urls": [
         "https://amg00378-mavtv-amg00378c3-sportstribal-emea-1325.playouts.now.amagi.tv/mavtv-smn-xm/playlist.m3u8",
         "https://amg00378-mavtv-amg00378c2-samsung-au-1790.playouts.now.amagi.tv/playlist/amg00378-mavtvfast-motorsportsnetwork-samsungau/playlist.m3u8"
+      ],
+      "guideNames": [
+        "RACER Network",
+        "MAVTV"
       ]
     },
     {
@@ -220,22 +224,6 @@
       ]
     },
     {
-      "id": "overtime",
-      "name": "Overtime",
-      "collections": [
-        "basketball"
-      ],
-      "logo": "https://i.imgur.com/9S9k4IK.png",
-      "owner": "Overtime",
-      "source": "fast",
-      "feed": "Feed made for the US (Samsung TV Plus)",
-      "website": "https://overtime.tv/",
-      "language": "en",
-      "urls": [
-        "https://d1a8aq6t30gkqj.cloudfront.net/v1/amc_overtime_1/samsungheadend_us/latest/main/hls/playlist_hd.m3u8"
-      ]
-    },
-    {
       "id": "tennis-channel",
       "name": "Tennis Channel",
       "collections": [
@@ -248,8 +236,8 @@
       "website": "https://www.tennischannel.com/",
       "language": "en",
       "urls": [
-        "https://tennischannel-int-samsunguk.amagi.tv/playlist.m3u8",
-        "https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01444-tennischannelth-tennischnlintl-lggb/playlist.m3u8"
+        "https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01444-tennischannelth-tennischnlintl-lggb/playlist.m3u8",
+        "https://tennischannel-int-samsunguk.amagi.tv/playlist.m3u8"
       ]
     },
     {
@@ -414,6 +402,9 @@
       "urls": [
         "https://rightsboosterltd-scl-1-gb.samsung.wurl.tv/playlist.m3u8",
         "https://rightsboosterltd-scl-1-us.xumo.wurl.tv/playlist.m3u8"
+      ],
+      "guideNames": [
+        "Strongman Champions"
       ]
     },
     {
@@ -430,22 +421,6 @@
       "language": "en",
       "urls": [
         "https://lightning-tracesport-samsungau.amagi.tv/playlist.m3u8"
-      ]
-    },
-    {
-      "id": "racing-com",
-      "name": "Racing.com",
-      "collections": [
-        "general"
-      ],
-      "logo": "https://i.imgur.com/Q55HX1O.png",
-      "owner": "Racing Victoria",
-      "source": "own",
-      "feed": "Horse racing, the broadcaster's own feed",
-      "website": "https://www.racing.com/",
-      "language": "en",
-      "urls": [
-        "https://racingvic-i.akamaized.net/hls/live/598695/racingvic/1500.m3u8"
       ]
     },
     {

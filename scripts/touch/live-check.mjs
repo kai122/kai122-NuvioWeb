@@ -13,6 +13,15 @@ import { createGunzip } from "node:zlib";
 import { Readable } from "node:stream";
 import { masterInfo, nameKey, parseXmltv } from "../../app/js/liveCore.js";
 
+// Stricter than nameKey for the guide: "Tennis Channel" mustn't match
+// "Tennis TV". Only case, spaces and punctuation are ignored.
+const guideKey = (name) =>
+  String(name || "")
+    .toLowerCase()
+    .replace(/\+/g, "plus")
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "");
+
 const out = process.argv[2] || "dist/app/live";
 const CHANNELS = JSON.parse(
   readFileSync(new URL("../../app/live/channels.json", import.meta.url), "utf8")
@@ -137,7 +146,7 @@ async function buildGuide() {
   const from = Date.now() - 3 * 3600 * 1000;
   const to = Date.now() + HOURS_AHEAD * 3600 * 1000;
   const wanted = new Map(
-    CHANNELS.map((ch) => [ch.id, new Set([ch.name, ...(ch.guideNames || [])].map(nameKey))])
+    CHANNELS.map((ch) => [ch.id, new Set([ch.name, ...(ch.guideNames || [])].map(guideKey))])
   );
   const guide = {};
   const matched = {};
@@ -153,7 +162,7 @@ async function buildGuide() {
     for (const [cid, keys] of wanted) {
       if (guide[cid]) continue;
       const hit = Object.entries(data.names).find(
-        ([id, names]) => data.programmes[id]?.length && names.some((n) => keys.has(nameKey(n)))
+        ([id, names]) => data.programmes[id]?.length && names.some((n) => keys.has(guideKey(n)))
       );
       if (!hit) continue;
       matched[cid] = `${hit[0]} (${url.split("_ripper_")[1]})`;
