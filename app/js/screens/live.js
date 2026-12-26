@@ -62,7 +62,7 @@ const APPS = [
 
 // What was loaded last, so coming back from the player draws at once (and
 // keeps your place) while a fresh copy loads.
-const cache = { channels: null, status: null, guide: null, playlists: new Map() };
+const cache = { channels: null, status: null, guide: null, logos: null, playlists: new Map() };
 
 async function getJson(path) {
   try {
@@ -109,7 +109,7 @@ async function checkLink(url) {
   }
 }
 
-function playChannel(channel, checks) {
+function playChannel(channel, checks, nowTitle = "") {
   const failed = new Set(channel.urls.filter((u) => checks[u]?.state === "blocked"));
   const ok = channel.urls.filter((u) => checks[u]?.state === "ok");
   const urls = [...new Set([...ok, ...orderUrls(channel.urls, failed)])];
@@ -118,20 +118,28 @@ function playChannel(channel, checks) {
     backups: urls.slice(1),
     live: true,
     name: channel.name,
-    subtitle: channel.nowTitle || "Live",
+    subtitle: nowTitle || "Live",
     logo: channel.logo || "",
     poster: channel.logo || "",
     channelId: channel.id || ""
   });
 }
 
-function logoTile(channel) {
-  return h(
-    "div.live-logo",
-    {},
-    channel.logo ? img(channel.logo, "live-logo-img", "") : null,
-    h("span.live-logo-name", {}, channel.name)
-  );
+// The guide's logo first (served by the guide's own site, which loads
+// everywhere), then the list's; the name shows when neither loads.
+function logoTile(channel, guideLogo) {
+  const urls = [guideLogo, channel.logo].filter(Boolean);
+  const image = urls.length ? img(urls[0], "live-logo-img", "") : null;
+  if (image && urls[1])
+    image.addEventListener(
+      "error",
+      () => {
+        image.classList.remove("is-broken");
+        image.src = urls[1];
+      },
+      { once: true }
+    );
+  return h("div.live-logo", {}, image, h("span.live-logo-name", {}, channel.name));
 }
 
 export function renderLive(params = []) {
@@ -148,6 +156,7 @@ export function renderLive(params = []) {
   let channels = [];
   let status = null;
   let guide = {};
+  let logos = {};
   let checks = readChecks();
   let alive = true;
   const cards = new Map(); // channel id -> card elements to update
@@ -182,10 +191,7 @@ export function renderLive(params = []) {
         type: "button",
         class: `is-${state}`,
         "aria-label": `${channel.name}${now ? `, now: ${now.title}` : ""}`,
-        onclick: () => {
-          channel.nowTitle = onNow(channel).now?.title || "";
-          playChannel(channel, checks);
-        },
+        onclick: () => playChannel(channel, checks, onNow(channel).now?.title || ""),
         oncontextmenu: (event) => {
           event.preventDefault();
           openChannelSheet(channel);
@@ -194,7 +200,7 @@ export function renderLive(params = []) {
       h(
         "div.live-frame",
         {},
-        logoTile(channel),
+        logoTile(channel, logos[channel.id]),
         quality ? h("span.live-quality", {}, quality) : null,
         chip
       ),
@@ -348,7 +354,12 @@ export function renderLive(params = []) {
     const blocked = channels.filter((c) => stateOf(c) === "blocked").length;
     const parts = [`${channels.length} free channels from their owners.`];
     if (here) parts.push(`${here} answered on this device.`);
-    if (blocked) parts.push(`${blocked} are made for other countries and won't play here.`);
+    if (blocked)
+      parts.push(
+        blocked === 1
+          ? "1 is made for other countries and won't play here."
+          : `${blocked} are made for other countries and won't play here.`
+      );
     summary.textContent = parts.join(" ");
   }
 
@@ -495,10 +506,12 @@ export function renderLive(params = []) {
       cache.channels &&
       JSON.stringify(fresh) === JSON.stringify(cache.channels) &&
       JSON.stringify(st) === JSON.stringify(cache.status) &&
-      JSON.stringify(gd?.channels || {}) === JSON.stringify(cache.guide);
+      JSON.stringify(gd?.channels || {}) === JSON.stringify(cache.guide) &&
+      JSON.stringify(gd?.logos || {}) === JSON.stringify(cache.logos);
     cache.channels = channels = fresh;
     cache.status = status = st;
     cache.guide = guide = gd?.channels || {};
+    cache.logos = logos = gd?.logos || {};
     if (same) return;
     draw();
     runChecks();
@@ -508,6 +521,7 @@ export function renderLive(params = []) {
     channels = cache.channels;
     status = cache.status;
     guide = cache.guide || {};
+    logos = cache.logos || {};
     draw();
     runChecks();
   } else body.append(h("div.live-loading", {}, h("span.spinner")));
