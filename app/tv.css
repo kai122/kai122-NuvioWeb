@@ -199,6 +199,7 @@ html.tv {
 html.tv .screen-discover,
 html.tv .screen-library,
 html.tv .screen-calendar,
+html.tv .screen-live,
 html.tv .screen-downloads {
   --margin: 36px;
 }
@@ -225,6 +226,7 @@ html.tv.tv-scrolled .tabbar:not(:focus-within) {
 html.tv body[data-route="search"] main.view > *,
 html.tv body[data-route="library"] main.view > *,
 html.tv body[data-route="calendar"] main.view > *,
+html.tv body[data-route="live"] main.view > *,
 html.tv body[data-route="downloads"] main.view > *,
 html.tv body[data-route="profile"] main.view > * {
   padding-top: 84px;
@@ -618,5 +620,34 @@ html.tv .cal-cell:focus,
 html.tv .cal-ep:focus,
 html.tv .cal-nav:focus,
 html.tv .cal-side-clear:focus {
+  background: var(--focus-bg);
+}
+
+/* Live: slightly bigger channel cards; the ring goes round the tile, which
+   grows a little, like a poster. */
+html.tv .screen-live {
+  --live-w: 260px;
+}
+
+html.tv .live-card:focus {
+  outline: none;
+}
+
+html.tv .live-card:focus .live-frame {
+  outline: 4px solid var(--accent, #3185f5);
+  outline-offset: 3px;
+  transform: scale(1.06);
+}
+
+html.tv .live-card-wrap:focus-within {
+  z-index: 2;
+}
+
+html.tv .live-card.is-blocked:focus,
+html.tv .live-card.is-down:focus {
+  opacity: 0.75;
+}
+
+html.tv .live-list-item:focus {
   background: var(--focus-bg);
 }

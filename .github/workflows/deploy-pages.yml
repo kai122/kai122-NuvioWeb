@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Twice a day: checks the Live tab's free channels again and rebuilds its
+  # TV guide (the app's files and version stay the same).
+  schedule:
+    - cron: "17 5,17 * * *"
 
 permissions:
   contents: read
@@ -73,6 +77,10 @@ jobs:
           # picks up the update on its next launch.
           sed -i "s/const VERSION = \"dev\";/const VERSION = \"${GITHUB_SHA::12}\";/" dist/app/sw.js
           grep -q "const VERSION = \"${GITHUB_SHA::12}\";" dist/app/sw.js
+          # The Live tab: which free channels play (checked from here) and the
+          # TV guide for the next two days. A failure leaves the tab working
+          # without them.
+          timeout 20m node scripts/touch/live-check.mjs dist/app/live || echo "::warning::Live channel check didn't finish"
           # Every file of the app, saved on install so it opens offline
           # (for watching downloads on a flight).
           node scripts/touch/sw-files.mjs dist/app
