@@ -1,0 +1,469 @@
+{
+  "updated": "2026-12-26",
+  "channels": [
+    {
+      "id": "fifa-plus",
+      "name": "FIFA+",
+      "collections": [
+        "football"
+      ],
+      "logo": "https://upload.wikimedia.org/wikipedia/commons/9/9c/FIFA%2B_%282025%29.svg",
+      "owner": "FIFA",
+      "source": "fast",
+      "feed": "Feeds made for Europe, the UK and the US",
+      "website": "https://www.plus.fifa.com/",
+      "language": "en",
+      "urls": [
+        "https://a62dad94.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWV1X0ZJRkFQbHVzRW5nbGlzaF9ITFM/playlist.m3u8",
+        "https://ba3e2e93.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/U2Ftc3VuZy1nYl9GSUZBUGx1c0VuZ2xpc2hfSExT/playlist.m3u8",
+        "https://d2w9q46ikgrcwx.cloudfront.net/v1/sysdata_s_p_a_fifa_7/samsungheadend_us/latest/main/hls/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "fifa-plus-women",
+      "name": "FIFA+ Women",
+      "collections": [
+        "football"
+      ],
+      "logo": "https://i.ibb.co/LhpwRm8V/GB3800009-F0-20251028-T010335-SQUARE.png",
+      "owner": "FIFA",
+      "source": "fast",
+      "feed": "Feed made for the UK",
+      "website": "https://www.plus.fifa.com/",
+      "language": "en",
+      "urls": [
+        "https://cffda8ff.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/U2Ftc3VuZy1nYl9GSUZBUGx1c3dvbWVuX0hMUw/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "real-madrid-tv",
+      "name": "Real Madrid TV",
+      "collections": [
+        "football"
+      ],
+      "logo": "https://i.imgur.com/5pMo7dL.png",
+      "owner": "Real Madrid",
+      "source": "own",
+      "feed": "English feed from the club's own site",
+      "website": "https://www.realmadrid.com/en-US/real-madrid-tv/",
+      "language": "en",
+      "urls": [
+        "https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/master.m3u8",
+        "https://rmtv.akamaized.net/hls/live/2043154/rmtv-en-web/bitrate_3.m3u8"
+      ]
+    },
+    {
+      "id": "bein-sports-xtra",
+      "name": "beIN SPORTS XTRA",
+      "collections": [
+        "football",
+        "general"
+      ],
+      "logo": "https://i.ibb.co/HT49GPmB/XTRA-2.png",
+      "owner": "beIN Media Group",
+      "source": "fast",
+      "feed": "Feed made for the US",
+      "website": "https://www.beinsportsxtra.com/",
+      "language": "en",
+      "urls": [
+        "https://bein-xtra-bein.amagi.tv/playlist.m3u8",
+        "https://bein-xtra-xumo.amagi.tv/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "talksport",
+      "name": "talkSPORT",
+      "collections": [
+        "football",
+        "general"
+      ],
+      "logo": "https://upload.wikimedia.org/wikipedia/en/9/9d/Talksport_logo.png",
+      "owner": "talkSPORT",
+      "source": "fast",
+      "feed": "Feed made for the UK",
+      "website": "https://talksport.com/",
+      "language": "en",
+      "urls": [
+        "https://af7a8b4e.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/TEctZ2JfdGFsa1NQT1JUX0hMUw/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "red-bull-tv",
+      "name": "Red Bull TV",
+      "collections": [
+        "motorsport",
+        "general"
+      ],
+      "logo": "https://i.postimg.cc/8c78JM28/image.png",
+      "owner": "Red Bull Media House",
+      "source": "own",
+      "feed": "Red Bull's own worldwide feed",
+      "website": "https://www.redbull.com/int-en/discover",
+      "language": "en",
+      "urls": [
+        "https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8",
+        "https://3ea22335.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWdiX1JlZEJ1bGxUVl9ITFM/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "racer-network",
+      "name": "Racer Network",
+      "collections": [
+        "motorsport"
+      ],
+      "logo": "https://upload.wikimedia.org/wikipedia/en/7/74/Racer_Network.jpg",
+      "owner": "Lucas Oil (MAVTV)",
+      "source": "fast",
+      "feed": "Feeds made for Europe and Australia",
+      "website": "https://www.mavtv.com/platforms/",
+      "language": "en",
+      "urls": [
+        "https://amg00378-mavtv-amg00378c3-sportstribal-emea-1325.playouts.now.amagi.tv/mavtv-smn-xm/playlist.m3u8",
+        "https://amg00378-mavtv-amg00378c2-samsung-au-1790.playouts.now.amagi.tv/playlist/amg00378-mavtvfast-motorsportsnetwork-samsungau/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "racer-select",
+      "name": "Racer Select",
+      "collections": [
+        "motorsport"
+      ],
+      "logo": "https://i.imgur.com/CurtYvn.png",
+      "owner": "Lucas Oil (MAVTV)",
+      "source": "fast",
+      "feed": "Feed made for Europe",
+      "website": "https://www.mavtv.com/platforms/",
+      "language": "en",
+      "urls": [
+        "https://amg00378-amg00378c4-freelivesports-emea-5637.playouts.now.amagi.tv/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "motortrend-fast",
+      "name": "MotorTrend FAST TV",
+      "collections": [
+        "motorsport"
+      ],
+      "logo": "https://us1-prod-images.disco-api.com/2020/7/13/4f26aaf2-a993-480d-9675-0d501fb8d86f.png?bf=0&f=png&p=true&q=85&w=250",
+      "owner": "Warner Bros. Discovery",
+      "source": "fast",
+      "feed": "Feed made for the US (Tubi)",
+      "website": "https://tubitv.com/live",
+      "language": "en",
+      "urls": [
+        "https://live-manifest.production-public.tubi.io/live/e7be5ad5-9044-4151-95d4-a9aae10ab0a5/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "willow-sports",
+      "name": "Willow Sports",
+      "collections": [
+        "cricket"
+      ],
+      "logo": "https://provider-static.plex.tv/epg/cms/production/acf3d1d8-c53e-49ca-86e9-0d9410b106b4/Willow_Sports_dark_Background_1500_1000_color.png",
+      "owner": "Willow (Times Internet)",
+      "source": "fast",
+      "feed": "Feeds made for the US and Europe",
+      "website": "https://www.willow.tv/willow_sports",
+      "language": "en",
+      "urls": [
+        "https://amg01269-amg01269c1-sportstribal-emea-5204.playouts.now.amagi.tv/ts-eu-w1-n2/playlist/amg01269-willowtvfast-willowplus-sportstribalemea/playlist.m3u8",
+        "https://amg01269-amg01269c1-firetv-us-5377.playouts.now.amagi.tv/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "cricket-gold",
+      "name": "Cricket Gold",
+      "collections": [
+        "cricket"
+      ],
+      "logo": "https://resources.cricket-australia.pulselive.com/cricket-australia/photo/2025/07/25/836eddae-4329-4542-ad17-dcd37e9d951a/Cricket-Gold-1920x1080_noBG.png",
+      "owner": "Cricket Australia",
+      "source": "fast",
+      "feed": "Feed made for Australia",
+      "website": "https://www.cricket.com.au/cricket-gold",
+      "language": "en",
+      "urls": [
+        "https://streams2.sofast.tv/ptnr-yupptv/title-cricketgold/v1/master/611d79b11b77e2f571934fd80ca1413453772ac7/b2048bb8-1686-4432-aa50-647245383e0c/manifest.m3u8"
+      ]
+    },
+    {
+      "id": "rugbypass-tv",
+      "name": "RugbyPass TV",
+      "collections": [
+        "rugby"
+      ],
+      "logo": "",
+      "owner": "World Rugby",
+      "source": "fast",
+      "feed": "Feed made for the UK",
+      "website": "https://www.rugbypass.tv/",
+      "language": "en",
+      "urls": [
+        "https://97bf7b92.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/U2Ftc3VuZy1nYl9SdWdieVBhc3NUVl9ITFM/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "nba-fast",
+      "name": "NBA Channel",
+      "collections": [
+        "basketball"
+      ],
+      "logo": "",
+      "owner": "NBA",
+      "source": "fast",
+      "feed": "Feed made for the US (Tubi)",
+      "website": "https://tubitv.com/live",
+      "language": "en",
+      "urls": [
+        "https://live-manifest.production-public.tubi.io/live/553b8d5e-fd2a-4a61-bdfa-73b34c299d75/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "overtime",
+      "name": "Overtime",
+      "collections": [
+        "basketball"
+      ],
+      "logo": "https://i.imgur.com/9S9k4IK.png",
+      "owner": "Overtime",
+      "source": "fast",
+      "feed": "Feed made for the US (Samsung TV Plus)",
+      "website": "https://overtime.tv/",
+      "language": "en",
+      "urls": [
+        "https://d1a8aq6t30gkqj.cloudfront.net/v1/amc_overtime_1/samsungheadend_us/latest/main/hls/playlist_hd.m3u8"
+      ]
+    },
+    {
+      "id": "tennis-channel",
+      "name": "Tennis Channel",
+      "collections": [
+        "tennis"
+      ],
+      "logo": "https://i.imgur.com/tsljAnY.png",
+      "owner": "Sinclair (Tennis Channel)",
+      "source": "fast",
+      "feed": "International feeds made for the UK",
+      "website": "https://www.tennischannel.com/",
+      "language": "en",
+      "urls": [
+        "https://tennischannel-int-samsunguk.amagi.tv/playlist.m3u8",
+        "https://cdn-uw2-prod.tsv2.amagi.tv/linear/amg01444-tennischannelth-tennischnlintl-lggb/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "ufc",
+      "name": "UFC",
+      "collections": [
+        "combat"
+      ],
+      "logo": "",
+      "owner": "UFC",
+      "source": "fast",
+      "feed": "Feed made for the US (Xumo)",
+      "website": "https://www.ufc.com/",
+      "language": "en",
+      "urls": [
+        "https://linear-893.frequency.stream/dist/xumo/893/hls/master/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "pfl",
+      "name": "PFL MMA",
+      "collections": [
+        "combat"
+      ],
+      "logo": "",
+      "owner": "Professional Fighters League",
+      "source": "fast",
+      "feed": "Feed made for the US (Samsung TV Plus)",
+      "website": "https://pflmma.com/",
+      "language": "en",
+      "urls": [
+        "https://d2w9b8sam7j3zv.cloudfront.net/v1/pfl_pflmma_1/samsungheadend_us/latest/main/hls/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "swerve-combat",
+      "name": "Swerve Combat",
+      "collections": [
+        "combat"
+      ],
+      "logo": "https://i.imgur.com/eFZh7aG.png",
+      "owner": "Swerve TV",
+      "source": "fast",
+      "feed": "Feeds made for the US (Xumo, Roku)",
+      "website": "https://www.swervetv.com/",
+      "language": "en",
+      "urls": [
+        "https://linear-253.frequency.stream/dist/xumo/253/hls/master/playlist.m3u8",
+        "https://linear-253.frequency.stream/mt/roku/253/hls/master/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "olympic-channel",
+      "name": "Olympic Channel",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://i.imgur.com/wPQVVtj.png",
+      "owner": "International Olympic Committee",
+      "source": "own",
+      "feed": "The IOC's own feed; it blocks some countries",
+      "website": "https://www.olympics.com/",
+      "language": "en",
+      "urls": [
+        "https://ocshls-2-olympicchannel.akamaized.net/ocshls/OCTV_1.m3u8",
+        "https://ocshls-2-olympicchannel.akamaized.net/ocshls/OCTV_2.m3u8"
+      ]
+    },
+    {
+      "id": "eurovision-sport",
+      "name": "Eurovision Sport",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://images.ctfassets.net/2b1dkanupt14/1A1Z8Gcn2NkbJRzTjxuj6h/2c14436cdc5b78e746a256e9f0c11a70/eurovision-icon.png",
+      "owner": "European Broadcasting Union",
+      "source": "fast",
+      "feed": "Feed made for Europe",
+      "website": "https://eurovisionsport.com/",
+      "language": "en",
+      "urls": [
+        "https://amg26268-amg26268c34-amgplt0018.playout.now3.amagi.tv/ts-us-e2-n1/playlist/amg26268-amg26268c34-amgplt0018/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "nbc-sports-now",
+      "name": "NBC Sports NOW",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://i.imgur.com/EzNf2Yx.png",
+      "owner": "NBCUniversal",
+      "source": "fast",
+      "feed": "Feed made for the US (Xumo)",
+      "website": "https://www.nbcsports.com/now",
+      "language": "en",
+      "urls": [
+        "https://xumo-xumoent-vc-122-sjv70.fast.nbcuni.com/live/master.m3u8"
+      ]
+    },
+    {
+      "id": "fox-sports-fast",
+      "name": "FOX Sports",
+      "collections": [
+        "general"
+      ],
+      "logo": "",
+      "owner": "Fox Corporation",
+      "source": "fast",
+      "feed": "Feed made for the US (Tubi)",
+      "website": "https://tubitv.com/live",
+      "language": "en",
+      "urls": [
+        "https://live-manifest.production-public.tubi.io/live/6035c7fd-efff-4ec7-93dc-aa0c7a58ba47/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "stadium",
+      "name": "Stadium",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://i.imgur.com/SnZOiER.png",
+      "owner": "Stadium",
+      "source": "fast",
+      "feed": "Feed made for the US (Samsung TV Plus)",
+      "website": "https://watchstadium.com/",
+      "language": "en",
+      "urls": [
+        "https://wurl120sports.global.transmit.live/hls/679a907dce42a042c23ace37/v1/stadium_gracenote/samsung_us/latest/main/hls/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "sportsgrid",
+      "name": "SportsGrid",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://i.imgur.com/ulGKX30.png",
+      "owner": "SportsGrid",
+      "source": "fast",
+      "feed": "Feeds made for the US",
+      "website": "https://www.sportsgrid.com/live/",
+      "language": "en",
+      "urls": [
+        "https://sportsgrid-samsungus.amagi.tv/playlist.m3u8",
+        "https://sportsgrid-plex.amagi.tv/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "strongman",
+      "name": "Strongman Champions League",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://images-0.rakuten.tv/storage/global-live-channel/translation/artwork/30ccc088-dca7-4458-ad5a-328fef06e1ca-width200-quality90.png",
+      "owner": "Rights Booster",
+      "source": "fast",
+      "feed": "Feeds made for the UK and the US",
+      "website": "https://rightsbooster.com/fast-channels",
+      "language": "en",
+      "urls": [
+        "https://rightsboosterltd-scl-1-gb.samsung.wurl.tv/playlist.m3u8",
+        "https://rightsboosterltd-scl-1-us.xumo.wurl.tv/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "trace-sport-stars",
+      "name": "Trace Sport Stars",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://i.imgur.com/FabFP5A.png",
+      "owner": "Trace",
+      "source": "fast",
+      "feed": "Feed made for Australia",
+      "website": "https://www.trace.tv/",
+      "language": "en",
+      "urls": [
+        "https://lightning-tracesport-samsungau.amagi.tv/playlist.m3u8"
+      ]
+    },
+    {
+      "id": "racing-com",
+      "name": "Racing.com",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://i.imgur.com/Q55HX1O.png",
+      "owner": "Racing Victoria",
+      "source": "own",
+      "feed": "Horse racing, the broadcaster's own feed",
+      "website": "https://www.racing.com/",
+      "language": "en",
+      "urls": [
+        "https://racingvic-i.akamaized.net/hls/live/598695/racingvic/1500.m3u8"
+      ]
+    },
+    {
+      "id": "horse-country",
+      "name": "Horse & Country",
+      "collections": [
+        "general"
+      ],
+      "logo": "https://i.imgur.com/1x6zYZr.png",
+      "owner": "H&C TV",
+      "source": "fast",
+      "feed": "Feeds made for the UK and Australia",
+      "website": "https://horseandcountry.tv/",
+      "language": "en",
+      "urls": [
+        "https://hncfree-samsung-uk.amagi.tv/playlist.m3u8",
+        "https://hncfree-samsungau.amagi.tv/playlist.m3u8"
+      ]
+    }
+  ]
+}

@@ -291,6 +291,10 @@ export function renderPlayer() {
   // Playing a download saved on this device (see downloads.js): no internet
   // needed, and no other sources to switch to.
   const offline = !!playback.offlineId;
+  // A Live TV channel (see live.js): no progress, watched state, add-on
+  // subtitles, next episode or seeking, and backup links tried in turn.
+  const live = !!playback.live;
+  if (live) root.classList.add("is-live");
 
   const video = h("video.player-video", {
     playsinline: true,
@@ -409,9 +413,9 @@ export function renderPlayer() {
   const center = h(
     "div.player-center",
     {},
-    skipButton(false, () => seekBy(-10)),
+    live ? null : skipButton(false, () => seekBy(-10)),
     playButton,
-    skipButton(true, () => seekBy(10))
+    live ? null : skipButton(true, () => seekBy(10))
   );
 
   // --- Bottom: title, ends-at, seek bar, toolbar, time ------------------------
@@ -433,9 +437,11 @@ export function renderPlayer() {
   const toolbar = h("div.player-toolbar");
   // Season 0 (Specials) is still an episode: test for a season, not a truthy one.
   const isEpisode = playback.season != null && playback.season !== "";
-  const subtitleLabel = isEpisode
-    ? `S${playback.season} E${playback.episode}${playback.episodeTitle ? ` · ${playback.episodeTitle}` : ""}`
-    : playback.year || "";
+  const subtitleLabel = live
+    ? playback.subtitle || "Live"
+    : isEpisode
+      ? `S${playback.season} E${playback.episode}${playback.episodeTitle ? ` · ${playback.episodeTitle}` : ""}`
+      : playback.year || "";
   const bottom = h(
     "div.player-bottom",
     {},
@@ -490,8 +496,13 @@ export function renderPlayer() {
   // --- State ------------------------------------------------------------------
   const saved = store.progressMap()[playback.videoId];
   // Where to start: the point sent with Play on TV, else where it stopped.
-  const resumeAt =
-    Number(playback.startAt) > 0 ? Number(playback.startAt) : saved?.time > 5 ? saved.time : 0;
+  const resumeAt = live
+    ? 0
+    : Number(playback.startAt) > 0
+      ? Number(playback.startAt)
+      : saved?.time > 5
+        ? saved.time
+        : 0;
   let lastSave = 0;
   let hideTimer = null;
   let locked = false;
@@ -543,10 +554,10 @@ export function renderPlayer() {
       tool("aspect", "Aspect ratio", cycleFit, fitIndex !== 0),
       tool("cc", "Subtitles", openSubtitlesPanel, Boolean(activeSubtitle)),
       audioTracks().length > 1 ? tool("audio", "Audio", openAudio) : null,
-      offline ? null : tool("layers", "Sources", openSources),
-      castAvailable() && canCast(playback) ? tool("tv", "Play on TV", sendToTv) : null,
-      // No downloads on the TV.
-      !offline && !isTvMode() && canDownloadUrl(playback.url)
+      offline || live ? null : tool("layers", "Sources", openSources),
+      !live && castAvailable() && canCast(playback) ? tool("tv", "Play on TV", sendToTv) : null,
+      // No downloads on the TV, or of a live channel.
+      !offline && !live && !isTvMode() && canDownloadUrl(playback.url)
         ? tool("download", "Download to watch offline", () =>
             openDownloadSheet(playback, { ...playback, stream: playback.stream })
           )
@@ -822,7 +833,7 @@ export function renderPlayer() {
   }
 
   function seekBy(delta) {
-    if (!Number.isFinite(video.duration)) return;
+    if (live || !Number.isFinite(video.duration)) return;
     video.currentTime = Math.max(0, Math.min(video.duration - 0.5, video.currentTime + delta));
     wake();
   }
@@ -832,6 +843,11 @@ export function renderPlayer() {
   }
 
   function syncTime() {
+    if (live) {
+      timePill.textContent = "LIVE";
+      renderSubtitle();
+      return;
+    }
     const duration = video.duration;
     const current = video.currentTime;
     if (!scrubbing && Number.isFinite(duration) && duration > 0) {
@@ -883,6 +899,7 @@ export function renderPlayer() {
   };
 
   function save(force = false) {
+    if (live) return;
     if (!video.duration || !Number.isFinite(video.duration)) return;
     if (isStatusClip()) return;
     const now = Date.now();
@@ -955,7 +972,7 @@ export function renderPlayer() {
   }
 
   progress.addEventListener("pointerdown", (event) => {
-    if (!Number.isFinite(video.duration)) return;
+    if (live || !Number.isFinite(video.duration)) return;
     scrubbing = true;
     progress.setPointerCapture?.(event.pointerId);
     progress.classList.add("is-scrubbing");
@@ -986,7 +1003,7 @@ export function renderPlayer() {
   let remoteScrub = null;
   function scrubBy(dir, held = false) {
     const d = video.duration;
-    if (!Number.isFinite(d) || d <= 0) return;
+    if (live || !Number.isFinite(d) || d <= 0) return;
     const now = Date.now();
     const holding = held && remoteScrub && remoteScrub.dir === dir;
     if (holding && now - remoteScrub.stepAt < SCRUB_REPEAT_MS) {
@@ -1721,6 +1738,11 @@ export function renderPlayer() {
     const saved = playback.offlineId ? await downloadedSubtitles(playback.offlineId) : [];
     subtitles = saved;
     if (saved.length) pickStartSubtitle();
+    // Live channels: only subtitles built into the stream.
+    if (live) {
+      pickStartSubtitle();
+      return;
+    }
     try {
       subtitles = [...saved, ...(await fetchSubtitles(playback.type, playback.videoId))];
     } catch (_) {
@@ -2275,17 +2297,18 @@ export function renderPlayer() {
     }
   });
   const reportHandoff = (force) => {
-    if (closed || isStatusClip() || video.readyState < 1 || !(video.currentTime > 0)) return;
+    if (live || closed || isStatusClip() || video.readyState < 1 || !(video.currentTime > 0))
+      return;
     handoff.report(
       { position: video.currentTime, duration: video.duration, playing: !video.paused },
       force
     );
   };
   // A paused video sends no timeupdate: keep the record fresh anyway.
-  const handoffTimer = setInterval(() => reportHandoff(false), 15000);
+  const handoffTimer = live ? 0 : setInterval(() => reportHandoff(false), 15000);
   video.addEventListener("timeupdate", () => {
     reportHandoff(false);
-    watchTracker.tick(video.currentTime, !video.paused && !isStatusClip());
+    if (!live) watchTracker.tick(video.currentTime, !video.paused && !isStatusClip());
     syncTime();
     save(false);
     checkNext();
@@ -2339,7 +2362,7 @@ export function renderPlayer() {
   // asks early (see watchStart), so the next source is ready when needed.
   let sourceGroups = null;
   function sourceList() {
-    if (offline) return Promise.resolve([]);
+    if (offline || live) return Promise.resolve([]);
     if (!sourceGroups) {
       const groups = [];
       sourceGroups = fetchStreams(playback.type, playback.videoId, (g) => groups.push(g))
@@ -2411,17 +2434,19 @@ export function renderPlayer() {
         externalPlayerLinks(playback.url)
           .slice(0, 1)
           .map((link) => h("a.pill-button", { href: link.href }, link.label)),
-        h(
-          "button.pill-button.is-ghost",
-          {
-            type: "button",
-            onclick: () => {
-              hideStuck();
-              openSources();
-            }
-          },
-          "Other sources"
-        ),
+        live
+          ? null
+          : h(
+              "button.pill-button.is-ghost",
+              {
+                type: "button",
+                onclick: () => {
+                  hideStuck();
+                  openSources();
+                }
+              },
+              "Other sources"
+            ),
         h(
           "button.pill-button.is-ghost",
           { type: "button", onclick: () => copyLink(playback.url) },
@@ -2447,7 +2472,7 @@ export function renderPlayer() {
     const url = playback.url;
     hintTimer = setTimeout(() => {
       if (closed || started() || url !== playback.url) return;
-      sourceList(); // have the other sources ready in case this one fails
+      if (!live) sourceList(); // have the other sources ready in case this one fails
       setLoading("Still connecting…");
       stuckActions("This stream is taking a while to start.");
     }, HINT_AFTER_MS);
@@ -2849,6 +2874,7 @@ export function renderPlayer() {
     // Safari couldn't open it and it wasn't tried as an MKV (its name didn't
     // say): give the repackager one go before moving on.
     if (
+      !live &&
       !remux &&
       remuxTriedFor !== playback.url &&
       pref("pb.remux", true) &&
@@ -2863,8 +2889,34 @@ export function renderPlayer() {
     failing = true;
     clearWatch();
     hideStuck();
-    if (!offline && (await tryNextSource())) return;
+    if (live) {
+      if (tryBackup()) return;
+    } else if (!offline && (await tryNextSource())) return;
     showError(reason);
+  }
+
+  // Live TV: did the channel play at all? A channel that played and then
+  // dropped isn't blocked here, so its error offers Try again.
+  let livePlayed = false;
+  if (live) video.addEventListener("playing", () => (livePlayed = true));
+
+  // Live TV: the channel's other links, tried once each in turn.
+  function tryBackup() {
+    const backups = Array.isArray(playback.backups) ? playback.backups : [];
+    while (backups.length) {
+      const url = safeHttpUrl(backups.shift());
+      if (!url || url === playback.url) continue;
+      playback.url = url;
+      errorBox.classList.add("is-hidden");
+      hideStuck();
+      spinner.classList.add("is-on");
+      setLoading("Trying the backup stream…");
+      toast("Trying the backup stream");
+      loadSource(url, 0);
+      video.play().catch(() => {});
+      return true;
+    }
+    return false;
   }
 
   function showError(reason) {
@@ -2908,6 +2960,54 @@ export function renderPlayer() {
               )
             : null,
           h("button.pill-button.is-ghost", { type: "button", onclick: () => back() }, "Close")
+        )
+      );
+      showControls(true);
+      return;
+    }
+    if (live) {
+      fill(
+        errorBox,
+        h(
+          "div.player-error-title",
+          {},
+          livePlayed ? "The channel stopped" : "This channel won't play here"
+        ),
+        h(
+          "div.player-error-text",
+          {},
+          livePlayed
+            ? "The stream dropped. Try again, or pick another channel."
+            : "Free channels are often made for one country, so this one may be blocked where you are. Try another channel."
+        ),
+        h(
+          "div.player-error-actions",
+          {},
+          livePlayed
+            ? h(
+                "button.pill-button",
+                {
+                  type: "button",
+                  onclick: () => {
+                    errorBox.classList.add("is-hidden");
+                    spinner.classList.add("is-on");
+                    loadSource(playback.url, 0);
+                    video.play().catch(() => {});
+                  }
+                },
+                "Try again"
+              )
+            : null,
+          h(
+            `button.pill-button${livePlayed ? ".is-ghost" : ""}`,
+            { type: "button", onclick: () => back() },
+            "Close"
+          ),
+          h(
+            "button.pill-button.is-ghost",
+            { type: "button", onclick: () => copyLink(playback.url) },
+            "Copy link"
+          )
         )
       );
       showControls(true);
@@ -3212,12 +3312,16 @@ export function renderPlayer() {
       art.push({ src: playback.poster, sizes: "300x450", type: "image/jpeg" });
     try {
       session.metadata = ourMetadata = new MediaMetadata({
-        title: isEpisode
-          ? playback.episodeTitle || `Episode ${playback.episode}`
-          : playback.name || "",
-        artist: isEpisode
-          ? `${playback.name} · S${playback.season} E${playback.episode}`
-          : String(playback.year || ""),
+        title: live
+          ? playback.name || ""
+          : isEpisode
+            ? playback.episodeTitle || `Episode ${playback.episode}`
+            : playback.name || "",
+        artist: live
+          ? playback.subtitle || "Live"
+          : isEpisode
+            ? `${playback.name} · S${playback.season} E${playback.episode}`
+            : String(playback.year || ""),
         album: "Nuvio",
         artwork: art
       });
@@ -3227,19 +3331,25 @@ export function renderPlayer() {
     setAction("play", () => video.play().catch(() => {}));
     setAction("pause", () => video.pause());
     setAction("stop", () => back());
-    setAction("seekbackward", (d) => seekBy(-(d?.seekOffset || 10)));
-    setAction("seekforward", (d) => seekBy(d?.seekOffset || 10));
-    setAction("seekto", (d) => {
-      if (!Number.isFinite(video.duration) || d?.seekTime == null) return;
-      if (d.fastSeek && "fastSeek" in video) video.fastSeek(d.seekTime);
-      else video.currentTime = d.seekTime;
-      syncPosition();
-    });
+    // A live channel can't be skipped through.
+    setAction("seekbackward", live ? null : (d) => seekBy(-(d?.seekOffset || 10)));
+    setAction("seekforward", live ? null : (d) => seekBy(d?.seekOffset || 10));
+    setAction(
+      "seekto",
+      live
+        ? null
+        : (d) => {
+            if (!Number.isFinite(video.duration) || d?.seekTime == null) return;
+            if (d.fastSeek && "fastSeek" in video) video.fastSeek(d.seekTime);
+            else video.currentTime = d.seekTime;
+            syncPosition();
+          }
+    );
     setAction("previoustrack", null);
     setAction("nexttrack", nextVideo ? () => playNext() : null);
   }
   function syncPosition() {
-    if (!session?.setPositionState || closed) return;
+    if (live || !session?.setPositionState || closed) return;
     const duration = video.duration;
     if (!Number.isFinite(duration) || duration <= 0) return;
     try {
@@ -3272,20 +3382,22 @@ export function renderPlayer() {
   syncPlayState();
   setLoading("Connecting to the stream…");
   spinner.classList.add("is-on");
-  writeJSON(LAST_PLAYER_KEY, {
-    ...playback,
-    stream: undefined,
-    startAt: undefined,
-    profileId: store.activeProfileId,
-    at: Date.now()
-  });
+  if (!live)
+    writeJSON(LAST_PLAYER_KEY, {
+      ...playback,
+      stream: undefined,
+      startAt: undefined,
+      profileId: store.activeProfileId,
+      at: Date.now()
+    });
   loadSource(playback.url, resumeAt);
   video.play().catch(() => {
     /* autoplay may need a tap; the play button is shown */
   });
   wake();
   loadSubtitles();
-  loadMeta();
+  if (live) syncTime();
+  else loadMeta();
 
   return {
     el: root,
@@ -3307,7 +3419,7 @@ export function renderPlayer() {
       window.removeEventListener("nuvio:pref", onPrefChange);
       window.removeEventListener("offline", onOffline);
       try {
-        localStorage.removeItem(LAST_PLAYER_KEY);
+        if (!live) localStorage.removeItem(LAST_PLAYER_KEY);
       } catch (_) {
         /* ignore */
       }

@@ -1,0 +1,30 @@
+name: Live channels check
+
+# Checks every free channel in app/live/channels.json from a GitHub runner
+# (in the US) and builds the TV guide, when the list or the check changes.
+# The deploy runs the same check and publishes its results to the Live tab.
+on:
+  pull_request:
+    paths:
+      - "app/live/**"
+      - "app/js/liveCore.js"
+      - "scripts/touch/live-check.mjs"
+      - ".github/workflows/live-channels-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: timeout 20m node scripts/touch/live-check.mjs out/live
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-results
+          path: out/live
