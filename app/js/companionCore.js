@@ -38,3 +38,19 @@ export function otherLogs(devices, ownDevice) {
   }
   return out;
 }
+
+// The Live tab's playlists from the server, when they're newer than this
+// device's (whole list, the latest change wins). Null when nothing to take.
+export function newerLists(localAt, remote) {
+  if (!remote || typeof remote !== "object" || !Array.isArray(remote.lists)) return null;
+  const at = Number(remote.at) || 0;
+  if (!(at > (Number(localAt) || 0))) return null;
+  const lists = remote.lists
+    .filter((l) => l && typeof l.url === "string" && /^https?:\/\//i.test(l.url))
+    .map((l) => ({
+      name: String(l.name || "Playlist"),
+      url: l.url,
+      guide: typeof l.guide === "string" && /^https?:\/\//i.test(l.guide) ? l.guide : ""
+    }));
+  return { lists, at };
+}

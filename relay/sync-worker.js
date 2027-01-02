@@ -6,11 +6,13 @@
 // - the watch time for the Stats page (one log per device, added up in the app),
 // - Continue Watching cards removed by hand,
 // - shows taken out of the Library by hand (so auto-add leaves them out),
-// - when each show's new episodes were last seen (for the "New" badges).
+// - when each show's new episodes were last seen (for the "New" badges),
+// - the Live tab's playlists (the whole list, latest change wins),
+// - the app's settings ({ key: [value, changedAt] }, latest change per key).
 //
-// - POST /sync  { profile, device, log, cwHidden, skip, seen }
+// - POST /sync  { profile, device, log, cwHidden, skip, seen, live?, prefs? }
 //   with "Authorization: Bearer <Nuvio access token>"
-//   -> { devices: { id: { log, at } }, cwHidden, skip, seen }
+//   -> { devices: { id: { log, at } }, cwHidden, skip, seen, live, prefs }
 //   merges what the device sends into what's stored and returns the result.
 // - POST /cast/send  { profile, device, name, playback, startAt }
 //   -> { ok: true, tv }  "Play on TV": the iPad leaves one stream for the TV.
@@ -50,6 +52,9 @@ const MAX_TITLES = 3000;
 const MAX_HIDDEN = 300;
 const MAX_SKIP = 500;
 const MAX_SEEN = 500;
+const MAX_PLAYLISTS = 30;
+const MAX_PREFS = 200;
+const MAX_PREF_VALUE = 4000;
 const PER_MINUTE = 20;
 const TOKEN_CACHE_MS = 10 * 60 * 1000;
 // The TV asks every 3 s and a playing device reports every 10 s, often from
@@ -175,6 +180,48 @@ function cleanList(list, max) {
   return Array.isArray(list) ? [...new Set(list.filter(idOk))].slice(0, max) : [];
 }
 
+const webLink = (v) => typeof v === "string" && v.length <= 2000 && /^https?:\/\//i.test(v);
+
+// The Live tab's playlists: { lists: [{ name, url, guide }], at }, or null.
+export function cleanLive(live) {
+  if (!isObject(live) || !Array.isArray(live.lists) || !num(live.at)) return null;
+  const lists = live.lists
+    .filter((l) => isObject(l) && webLink(l.url))
+    .slice(0, MAX_PLAYLISTS)
+    .map((l) => ({ name: str(l.name, 60), url: l.url, guide: webLink(l.guide) ? l.guide : "" }));
+  return { lists, at: num(live.at) };
+}
+
+// Settings: { key: [value, changedAt] }. Values are plain JSON (null means
+// "back to the default"); anything large or oddly named is left out.
+export function cleanPrefs(prefs) {
+  const out = {};
+  if (!isObject(prefs)) return out;
+  for (const [key, entry] of Object.entries(prefs).slice(0, MAX_PREFS)) {
+    if (!/^[\w.]{1,60}$/.test(key) || !Array.isArray(entry) || !num(entry[1])) continue;
+    const value = entry[0];
+    let text;
+    try {
+      text = JSON.stringify(value === undefined ? null : value);
+    } catch (_) {
+      continue;
+    }
+    if (text.length > MAX_PREF_VALUE) continue;
+    out[key] = [JSON.parse(text), num(entry[1])];
+  }
+  return out;
+}
+
+function laterPrefs(a, b) {
+  const out = { ...a };
+  for (const [k, entry] of Object.entries(b)) if (!(out[k]?.[1] >= entry[1])) out[k] = entry;
+  const keys = Object.keys(out);
+  if (keys.length <= MAX_PREFS) return out;
+  const kept = {};
+  for (const k of keys.sort((x, y) => out[y][1] - out[x][1]).slice(0, MAX_PREFS)) kept[k] = out[k];
+  return kept;
+}
+
 // --- Merging --------------------------------------------------------------------
 
 export function emptyDoc() {
@@ -198,6 +245,11 @@ export function mergeDoc(stored, upload, now = Date.now()) {
     skip: cleanList([...upload.skip, ...cleanList(base.skip, MAX_SKIP)], MAX_SKIP),
     seen: laterOf(cleanTimes(base.seen, MAX_SEEN), upload.seen, MAX_SEEN)
   };
+  const storedLive = cleanLive(base.live);
+  const live = upload.live && !(storedLive?.at >= upload.live.at) ? upload.live : storedLive;
+  if (live) next.live = live;
+  const prefs = laterPrefs(cleanPrefs(base.prefs), upload.prefs || {});
+  if (Object.keys(prefs).length) next.prefs = prefs;
   if (upload.log) next.devices[upload.device] = { log: upload.log, at: now };
   const ids = Object.keys(next.devices).sort(
     (a, b) => (next.devices[b]?.at || 0) - (next.devices[a]?.at || 0)
@@ -220,7 +272,9 @@ export function checkUpload(body) {
       log: body.log == null ? null : cleanLog(body.log),
       cwHidden: cleanTimes(body.cwHidden, MAX_HIDDEN),
       skip: cleanList(body.skip, MAX_SKIP),
-      seen: cleanTimes(body.seen, MAX_SEEN)
+      seen: cleanTimes(body.seen, MAX_SEEN),
+      live: cleanLive(body.live),
+      prefs: cleanPrefs(body.prefs)
     }
   };
 }

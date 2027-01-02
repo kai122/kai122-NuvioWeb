@@ -6606,3 +6606,31 @@ html.is-standalone body {
   border-radius: 50%;
   background: #fff;
 }
+
+/* --- Sync note on Home (this device isn't in step with the others) ---------- */
+.sync-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin: 12px var(--margin);
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.sync-note > .icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.sync-note-text {
+  flex: 1 1 220px;
+}
+
+.sync-note-actions {
+  display: flex;
+  gap: 8px;
+}

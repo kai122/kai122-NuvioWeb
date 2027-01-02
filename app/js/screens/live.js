@@ -27,6 +27,14 @@ import {
 } from "../liveCore.js";
 
 const PLAYLISTS_KEY = "nuvioTouch.livePlaylists";
+
+// Saves this profile's playlists and tells the sync (companionSync.js), so
+// the other devices signed in to the Nuvio account get them too.
+function savePlaylists(lists) {
+  store.saveScoped(PLAYLISTS_KEY, lists);
+  store.saveForProfile(store.activeProfileId, "livePlaylistsAt", Date.now());
+  store.announceLocal("live");
+}
 const CHECK_KEY = "nuvioTouch.liveChecks";
 const CHECK_TTL = 20 * 60 * 1000;
 const CHECK_TIMEOUT = 7000;
@@ -385,7 +393,7 @@ export function renderLive(params = []) {
         : h(
             "div.form-hint",
             {},
-            "Add an M3U playlist link, and a TV guide (XMLTV) link if you have one. They're kept for this profile on this device."
+            "Add an M3U playlist link, and a TV guide (XMLTV) link if you have one. They're kept for this profile, and your other devices signed in to Nuvio get them too."
           )
     );
   }
@@ -486,7 +494,7 @@ export function renderLive(params = []) {
         url: link,
         guide: guideLink
       });
-      store.saveScoped(PLAYLISTS_KEY, lists);
+      savePlaylists(lists);
       sheet.close();
       toast("Playlist added");
       draw();
@@ -569,7 +577,7 @@ function renderPlaylist(index) {
       onclick: () => {
         const all = store.scoped(PLAYLISTS_KEY, []);
         all.splice(index, 1);
-        store.saveScoped(PLAYLISTS_KEY, all);
+        savePlaylists(all);
         toast("Playlist removed");
         back("live");
       }

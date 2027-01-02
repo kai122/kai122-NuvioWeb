@@ -623,7 +623,7 @@ function customAccount(ctx) {
       h(
         "p.settings-note",
         {},
-        "Your Nuvio profiles sync both ways: changes here are uploaded a few seconds later, and the latest from your account is downloaded each time the app opens."
+        "Your Nuvio profiles sync both ways with your other devices: Library, Continue Watching, watched history, add-ons, Live playlists and settings. Changes here go up a few seconds later, and the latest comes down when the app opens, when you come back to it, and every couple of minutes while it's open. Downloads and a few settings for this screen (like the TV's look and the subtitle delay) stay on each device."
       )
     );
   }

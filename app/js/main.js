@@ -316,9 +316,23 @@ setInterval(() => {
   if (Date.now() - lastRemoteKey > 20000) tvSyncIfStale();
 }, TV_SYNC_MS);
 
-// Coming back to the app after a while (Home Screen apps stay open in the
-// background for days): sync again so it matches the other devices.
-const RESUME_SYNC_MS = 3 * 60 * 1000;
+// The phone and iPad do the same while open on a browsing screen (not while
+// playing), every two minutes, so one left open next to the other catches up
+// without being closed and opened again.
+const TOUCH_SYNC_MS = 2 * 60 * 1000;
+const TOUCH_SYNC_ROUTES = new Set(["home", "library", "calendar", "live", "profile"]);
+function touchSyncIfStale() {
+  if (isTvMode() || !launchTasksDone || !store.activeProfileId || !account()) return;
+  if (!TOUCH_SYNC_ROUTES.has(parseRoute().name) || document.visibilityState !== "visible") return;
+  if (Date.now() - (account()?.lastSync || 0) < TOUCH_SYNC_MS) return;
+  refreshFromAccount();
+}
+window.addEventListener("hashchange", () => setTimeout(touchSyncIfStale, 800));
+setInterval(touchSyncIfStale, 30 * 1000);
+
+// Coming back to the app (Home Screen apps stay open in the background for
+// days): sync again so it matches the other devices.
+const RESUME_SYNC_MS = 30 * 1000;
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !launchTasksDone || !store.activeProfileId) return;
   if (parseRoute().name === "play") return;
