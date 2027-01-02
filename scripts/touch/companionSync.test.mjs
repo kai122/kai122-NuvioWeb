@@ -3,8 +3,14 @@
 // app/js/companionCore.js and mergeLogs in app/js/smartCore.js.
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker, { cleanLog, mergeDoc, checkUpload } from "../../relay/sync-worker.js";
-import { laterTimes, joinLists, otherLogs } from "../../app/js/companionCore.js";
+import worker, {
+  cleanLog,
+  mergeDoc,
+  checkUpload,
+  cleanPrefs,
+  cleanLive
+} from "../../relay/sync-worker.js";
+import { laterTimes, joinLists, otherLogs, newerLists } from "../../app/js/companionCore.js";
 import { mergeLogs, addWatchTime, emptyLog, summarize } from "../../app/js/smartCore.js";
 
 const APP = "https://kai122.github.io";
@@ -226,4 +232,77 @@ test("mergeLogs adds days, hours and keeps the first title details", () => {
     3000
   );
   assert.equal(merged.titles.tt1.p, "https://img/1.jpg");
+});
+
+test("settings and Live playlists: the latest change wins between devices", async () => {
+  const env = { STORE: kv() };
+  fakeAuth();
+  const playlists = [{ name: "Sports", url: "https://example.com/list.m3u", guide: "" }];
+  let res = await worker.fetch(
+    req({
+      profile: 1,
+      device: ipad,
+      prefs: { "subs.size": [28, 200], theme: ["Gold", 100] },
+      live: { lists: playlists, at: 500 }
+    }),
+    env
+  );
+  let doc = await res.json();
+  assert.deepEqual(doc.prefs["subs.size"], [28, 200]);
+  assert.equal(doc.live.lists[0].url, "https://example.com/list.m3u");
+
+  // The phone changed the theme later, and has an older subtitle size.
+  res = await worker.fetch(
+    req({
+      profile: 1,
+      device: phone,
+      prefs: { "subs.size": [20, 150], theme: ["White", 300] },
+      live: { lists: [], at: 400 }
+    }),
+    env
+  );
+  doc = await res.json();
+  assert.deepEqual(doc.prefs["subs.size"], [28, 200]);
+  assert.deepEqual(doc.prefs.theme, ["White", 300]);
+  assert.equal(doc.live.lists.length, 1);
+
+  // Removing the playlist later on the phone reaches everyone.
+  res = await worker.fetch(req({ profile: 1, device: phone, live: { lists: [], at: 900 } }), env);
+  doc = await res.json();
+  assert.deepEqual(doc.live, { lists: [], at: 900 });
+
+  // Nothing new: no extra write.
+  const writes = env.STORE.writes;
+  await worker.fetch(req({ profile: 1, device: phone, live: { lists: [], at: 900 } }), env);
+  assert.equal(env.STORE.writes, writes);
+});
+
+test("odd settings and playlists are left out", () => {
+  const prefs = cleanPrefs({
+    "bad key!": [1, 5],
+    "ok.key": [true, 5],
+    "no.time": [1, 0],
+    "too.big": ["x".repeat(5000), 5],
+    "not.pair": 3
+  });
+  assert.deepEqual(prefs, { "ok.key": [true, 5] });
+  const live = cleanLive({
+    at: 10,
+    lists: [
+      { name: "A", url: "javascript:alert(1)" },
+      { name: "B", url: "https://b.example/x.m3u" }
+    ]
+  });
+  assert.deepEqual(live.lists, [{ name: "B", url: "https://b.example/x.m3u", guide: "" }]);
+  assert.equal(cleanLive({ lists: [] }), null);
+});
+
+test("the app takes playlists only when the server's are newer", () => {
+  const remote = { lists: [{ name: "A", url: "https://a.example/x.m3u" }], at: 50 };
+  assert.equal(newerLists(60, remote), null);
+  assert.deepEqual(newerLists(40, remote), {
+    lists: [{ name: "A", url: "https://a.example/x.m3u", guide: "" }],
+    at: 50
+  });
+  assert.equal(newerLists(0, null), null);
 });

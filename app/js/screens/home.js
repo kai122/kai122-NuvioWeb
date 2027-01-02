@@ -4,7 +4,9 @@ import { store } from "../store.js";
 import { navigate } from "../router.js";
 import { posterCard, rowSection, skeletonPosters, cwCard, openDetail } from "../components.js";
 import { resumeEntry, openStreams } from "./streams.js";
-import { pref } from "../prefs.js";
+import { pref, setPref } from "../prefs.js";
+import { account, syncProblem, CLOUD_PREFIX } from "../services/nuvioAccount.js";
+import { openSignIn, runDownload } from "../signin.js";
 import { collectionSections } from "./collections.js";
 import { fetchRatings } from "../services/mdblist.js";
 import { openSheet, optionList, toast } from "../sheet.js";
@@ -329,6 +331,56 @@ function continueWatchingRows(redraw = () => {}) {
   return out;
 }
 
+// A short note above Continue Watching when this device isn't in step with
+// the others on the Nuvio account, with the one step that fixes it.
+function syncNote(redraw) {
+  const profileId = String(store.activeProfileId || "");
+  const onCloud = profileId.startsWith(CLOUD_PREFIX);
+  const hasCloud = store.profiles().some((p) => String(p.id).startsWith(CLOUD_PREFIX));
+  const problem = syncProblem();
+  let text = "";
+  let action = null;
+  if (problem === "signed-out") {
+    if (pref("device.syncNoteOff", false)) return null;
+    text = "Sign in with Nuvio to keep this device in step with your others.";
+    action = ["Sign in", () => openSignIn({ onDone: () => navigate("profiles") })];
+  } else if (hasCloud && !onCloud) {
+    text = "This profile is only on this device, so it doesn't sync. Your Nuvio profiles do.";
+    action = ["Switch profile", () => navigate("profiles")];
+  } else if (problem === "sign-in") {
+    text = "Nuvio stopped syncing on this device. Sign in again to catch up.";
+    action = ["Sign in", () => openSignIn({ onDone: redraw })];
+  } else if (problem === "failing" && onCloud) {
+    const why = account()?.lastSyncError || "no answer";
+    text = `Nuvio couldn't sync on this device lately (${why}).`;
+    action = ["Try again", () => runDownload().then(redraw)];
+  } else {
+    return null;
+  }
+  const buttons = [h("button.pill-button", { type: "button", onclick: action[1] }, action[0])];
+  if (problem === "signed-out")
+    buttons.push(
+      h(
+        "button.pill-button.is-ghost",
+        {
+          type: "button",
+          onclick: () => {
+            setPref("device.syncNoteOff", true);
+            redraw();
+          }
+        },
+        "Not now"
+      )
+    );
+  return h(
+    "div.sync-note",
+    {},
+    icon("refresh", 20),
+    h("div.sync-note-text", {}, text),
+    h("div.sync-note-actions", {}, ...buttons)
+  );
+}
+
 export function renderHome() {
   const root = h("div.screen.screen-home");
   const heroSlot = h("div.hero-slot", {}, heroSkeleton());
@@ -338,7 +390,10 @@ export function renderHome() {
   // Collections: pinned ones above the catalog rows, the rest below.
   const pinnedCollections = h("div.collection-rows", {}, collectionSections({ pinned: true }));
   const otherCollections = h("div.collection-rows", {}, collectionSections({ pinned: false }));
-  root.append(heroSlot, cwSlot, picksSlot, pinnedCollections, rows, otherCollections);
+  const noteSlot = h("div");
+  root.append(heroSlot, noteSlot, cwSlot, picksSlot, pinnedCollections, rows, otherCollections);
+  const drawNote = () => fill(noteSlot, syncNote(drawNote));
+  drawNote();
   const drawCw = () => fill(cwSlot, ...continueWatchingRows(drawCw));
   picksSection()
     .then((section) => section && fill(picksSlot, section))
@@ -445,6 +500,7 @@ export function renderHome() {
   return {
     el: root,
     onShow() {
+      drawNote();
       drawCw();
     },
     destroy() {

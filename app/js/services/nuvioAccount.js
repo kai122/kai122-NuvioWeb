@@ -84,19 +84,51 @@ async function call(path, { method = "POST", body, token = KEY } = {}) {
   }
 }
 
-async function refresh() {
-  const a = readAccount();
-  if (!a?.refreshToken) throw new Error("Signed out");
-  const data = await call("/auth/v1/token?grant_type=refresh_token", {
-    body: { refresh_token: a.refreshToken }
+// One refresh at a time. A sync sends several requests at once, and after an
+// hour away they all find the sign-in expired together: each refresh token
+// works once, so parallel refreshes could end the session on the server and
+// quietly stop this device from syncing.
+let refreshing = null;
+function refresh() {
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    const a = readAccount();
+    if (!a?.refreshToken) throw new Error("Signed out");
+    let data;
+    try {
+      data = await call("/auth/v1/token?grant_type=refresh_token", {
+        body: { refresh_token: a.refreshToken }
+      });
+    } catch (error) {
+      // The server no longer accepts this sign-in: say so, instead of
+      // failing quietly on every sync from now on.
+      if (error.status === 400 || error.status === 401 || error.status === 403)
+        writeAccount({ ...a, needsSignIn: true });
+      throw error;
+    }
+    const next = {
+      ...readAccount(),
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || a.refreshToken,
+      needsSignIn: false
+    };
+    writeAccount(next);
+    return next;
+  })().finally(() => {
+    refreshing = null;
   });
-  const next = {
-    ...a,
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token || a.refreshToken
-  };
-  writeAccount(next);
-  return next;
+  return refreshing;
+}
+
+// Why this device isn't syncing with the Nuvio account, or "" when it is:
+// "signed-out" (no sign-in), "sign-in" (the account needs signing in again),
+// "failing" (the last few syncs failed for another reason).
+export function syncProblem() {
+  const a = readAccount();
+  if (!a?.accessToken) return "signed-out";
+  if (a.needsSignIn) return "sign-in";
+  if ((a.failedSyncs || 0) >= 3) return "failing";
+  return "";
 }
 
 // For the companion sync (companionSync.js): the current access token, and
@@ -320,6 +352,15 @@ export function downloadAccount() {
       // Waiting uploads are not sent first on purpose: the download decides
       // what was finished or removed elsewhere, and they go up after it.
       return await downloadAll();
+    } catch (error) {
+      const a = readAccount();
+      if (a && navigator.onLine !== false)
+        writeAccount({
+          ...a,
+          failedSyncs: (a.failedSyncs || 0) + 1,
+          lastSyncError: error.message
+        });
+      throw error;
     } finally {
       downloading = false;
       running = null;
@@ -570,7 +611,15 @@ async function downloadAll() {
   for (const p of profiles) await deriveNextUp(`${CLOUD_PREFIX}${p.index}`).catch(() => {});
 
   const a = readAccount();
-  if (a) writeAccount({ ...a, lastSync: Date.now(), lastSummary: summary });
+  if (a)
+    writeAccount({
+      ...a,
+      lastSync: Date.now(),
+      lastSummary: summary,
+      failedSyncs: 0,
+      lastSyncError: "",
+      needsSignIn: false
+    });
   window.dispatchEvent(new Event("nuvio:addons-changed"));
   window.dispatchEvent(new Event("nuvio:collections-changed"));
   return summary;
